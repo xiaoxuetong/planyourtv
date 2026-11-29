@@ -102,6 +102,11 @@ data class RuntimeLedger(
     val pendingGrant: PendingGrantSnapshot? = null,
     /** V44 successful-session counts for the child unlock routes, scoped to one local date. */
     val routeUsage: RouteUsage? = null,
+    /**
+     * Quiz seconds earned from the floating rest card while the rest was still running.
+     * Spent from the lock screen once the rest is over; 0 means nothing parked.
+     */
+    val pendingQuizRewardSeconds: Long = 0L,
 )
 
 data class GuardSnapshot(

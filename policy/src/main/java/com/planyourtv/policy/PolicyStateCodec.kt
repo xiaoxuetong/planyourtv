@@ -214,6 +214,7 @@ object PolicyStateCodec {
         })
         put("pendingGrant", pendingGrant?.toJson() ?: JSONObject.NULL)
         put("routeUsage", routeUsage?.toJson() ?: JSONObject.NULL)
+        put("pendingQuizReward", pendingQuizRewardSeconds)
     }
 
     private fun JSONObject.toLedger(): RuntimeLedger? {
@@ -261,6 +262,7 @@ object PolicyStateCodec {
             settled = settled,
             pendingGrant = pending,
             routeUsage = routeUsage,
+            pendingQuizRewardSeconds = optLong("pendingQuizReward", 0L).coerceAtLeast(0L),
         )
     }
 

@@ -1,6 +1,8 @@
 package app.orchard.tv.policy
 
 import android.content.Context
+import android.content.Intent
+import android.view.KeyEvent
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -166,6 +168,12 @@ object LocalPolicyRuntime {
      * value; anything left over from another local day is treated as zero.
      */
     private var routeUsage: RouteUsage? = null
+    /**
+     * Quiz seconds earned from the floating rest card while a rest was still running. Parked
+     * durably here; the lock screen spends it once the rest is over. 0 = nothing parked.
+     */
+    var pendingQuizRewardSeconds = 0L
+        private set
     /** Recent daily totals, including a session settled into the date it actually ran. */
     private val dayUsage = LinkedHashMap<String, Long>()
     /** Focused study seconds per local date; never charged to [dayUsage]. */
@@ -509,6 +517,9 @@ object LocalPolicyRuntime {
         if (restUntil > 0L) {
             lockReason = LockReason.RESTING
             restRemainingSeconds = LocalRestPolicy.remainingSeconds(restUntil, System.currentTimeMillis())
+            // The child keeps the app in front while resting: pause the playback instead of
+            // pulling the desktop over it. A non-media app ignores the key; harmless either way.
+            pauseMediaForRest()
         }
         if (saved.reportUsage) {
             val plan = PolicyExecutionPlan(
@@ -614,6 +625,7 @@ object LocalPolicyRuntime {
         dayKey = LocalDate.now().toString()
         loadLedgers(savedRuntime.ledger)
         routeUsage = savedRuntime.ledger.routeUsage?.normalizedFor(dayKey)
+        pendingQuizRewardSeconds = savedRuntime.ledger.pendingQuizRewardSeconds
         breakUntil = savedRuntime.ledger.breakUntilEpochMs.takeIf { it > nowWall } ?: 0L
         lastSessionEndedAt = savedRuntime.ledger.lastEndedAtEpochMs
         settledSessions.clear()
@@ -1103,6 +1115,29 @@ object LocalPolicyRuntime {
     }
 
     /** Durable screen-off marker, committed before the guard/session transition it causes. */
+    /**
+     * Rest began over a third-party app: pause the playback so the child is not just
+     * listening through the rest. A best-effort media key — apps that ignore it simply
+     * keep playing under the floating card, nothing breaks.
+     */
+    private fun pauseMediaForRest() {
+        val app = context ?: return
+        runCatching {
+            val down = KeyEvent(System.currentTimeMillis(), SystemClock.uptimeMillis(),
+                KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0)
+            val up = KeyEvent(System.currentTimeMillis(), SystemClock.uptimeMillis(),
+                KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0)
+            app.sendOrderedBroadcast(Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                setPackage(null)
+                putExtra(Intent.EXTRA_KEY_EVENT, down)
+            }, null)
+            app.sendOrderedBroadcast(Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                setPackage(null)
+                putExtra(Intent.EXTRA_KEY_EVENT, up)
+            }, null)
+        }.onFailure { Log.w(TAG, "media pause failed", it) }
+    }
+
     private fun notePolicyScreenOff() {
         screenOffEvidenceForEpisode = true
         val evidence = ScreenOffEvidence(
@@ -1753,6 +1788,7 @@ object LocalPolicyRuntime {
         dayKey = LocalDate.now().toString()
         loadLedgers(savedRuntime.ledger)
         routeUsage = savedRuntime.ledger.routeUsage?.normalizedFor(dayKey)
+        pendingQuizRewardSeconds = savedRuntime.ledger.pendingQuizRewardSeconds
         breakUntil = savedRuntime.ledger.breakUntilEpochMs.takeIf { it > nowWall } ?: 0L
         lastSessionEndedAt = savedRuntime.ledger.lastEndedAtEpochMs
         settledSessions.clear()
@@ -2319,6 +2355,46 @@ object LocalPolicyRuntime {
      * same planner calculation so the session cannot exceed the public cap, the leftover
      * quota, or the route's daily count.
      */
+    @Synchronized
+    fun parkQuizReward(earnedSeconds: Long): Boolean {
+        if (!initialized || !active) return false
+        if (earnedSeconds <= 0L) return false
+        val configured = rules?.normalized()?.takeIf { it.isUsable } ?: return false
+        // Cap the parked value at the same ceilings a live session would face, so a parked
+        // reward cannot exceed what the planner would have granted anyway.
+        val capped = configured.effectiveSessionCapMinutes * 60L
+        pendingQuizRewardSeconds = (pendingQuizRewardSeconds + earnedSeconds)
+            .coerceAtMost(capped)
+        PolicyFlowTrace.event(
+            "quiz.reward.parked",
+            "earned" to earnedSeconds,
+            "total" to pendingQuizRewardSeconds,
+        )
+        checkpointRuntime(durable = true, forceSync = true)
+        return true
+    }
+
+    /** The parked quiz reward the lock screen may spend; 0 = nothing parked. */
+    @Synchronized
+    fun parkedQuizRewardSeconds(): Long = pendingQuizRewardSeconds
+
+    /**
+     * Spends the parked quiz reward: starts the entertainment session the rest ended with.
+     * The same admission as a live quiz start caps it; the reward is only dropped on
+     * success, so a refused start (rest still running, window closed) stays parked.
+     */
+    @Synchronized
+    fun spendParkedQuizReward(): SessionStartResult {
+        val seconds = pendingQuizRewardSeconds
+        if (seconds <= 0L) return SessionStartResult.Rejected(RejectReason.INVALID_COMMAND)
+        val result = startQuizRewardSession(seconds)
+        if (result is SessionStartResult.Started) {
+            pendingQuizRewardSeconds = 0L
+            checkpointRuntime(durable = true, forceSync = true)
+        }
+        return result
+    }
+
     @Synchronized
     fun startQuizRewardSession(earnedSeconds: Long): SessionStartResult {
         if (!initialized || !active) {
@@ -3877,6 +3953,7 @@ object LocalPolicyRuntime {
             settled = LinkedHashMap(settledSessions),
             pendingGrant = pendingRemoteStart?.toPendingSnapshot(),
             routeUsage = routeUsage,
+            pendingQuizRewardSeconds = pendingQuizRewardSeconds,
         ),
     )
 

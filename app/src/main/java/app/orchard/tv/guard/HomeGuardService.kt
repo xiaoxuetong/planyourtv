@@ -46,6 +46,7 @@ import app.orchard.tv.policy.LockLaunchPermit
 import com.planyourtv.policy.PolicyMode
 import app.orchard.tv.policy.PolicyModeCoordinator
 import app.orchard.tv.policy.PolicyCountdownOverlay
+import app.orchard.tv.policy.RestQuizOverlay
 import com.planyourtv.policy.LockSurfaceRelay
 import com.planyourtv.policy.PolicyHost
 import com.planyourtv.policy.PolicyRuntime
@@ -1030,6 +1031,7 @@ class HomeGuardService : AccessibilityService() {
         PolicyProduct.install(this)
         PolicyRuntime.attachHost(policyHost)
         PolicyCountdownOverlay.attach(this, isAerialResumed())
+        RestQuizOverlay.attach(this)
         startLockWatch()
         unlockPending = !GuardSetup.isUserUnlocked(this)
         if (GuardSetup.isUserUnlocked(this)) restoreStockVisit(this)
@@ -1524,6 +1526,7 @@ class HomeGuardService : AccessibilityService() {
         lockWatchJob?.cancel()
         lockWatchJob = null
         PolicyCountdownOverlay.detach()
+        RestQuizOverlay.detach()
         if (usageThread.isInitialized()) usageThread.value.quitSafely()
         handler.removeCallbacks(refreshHomesAfterPackageChange)
         handler.removeCallbacks(removeBanner)
@@ -1762,6 +1765,9 @@ class HomeGuardService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent): Boolean {
         keySeen = true
         if (!GuardSetup.isUserUnlocked(this)) return false
+        // The floating rest card owns the remote while it is up: OK opens the quiz and
+        // drives it. Other keys pass to the paused app behind, as they would without it.
+        if (RestQuizOverlay.onKeyEvent(event)) return true
         if (event.keyCode in VOLUME_KEYS) {
             return if (filteringForCecOnly || (isDefaultHome() && defaultHomeNeedsHomeFilter)) {
                 false

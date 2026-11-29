@@ -2378,6 +2378,35 @@ private fun PolicyLockScreen(
                                 // a usable parent PIN, still asks the phone.
                                 val localPicker = !state.bound ||
                                     (hostedManual && state.pinConfigured)
+                                // A reward parked from the floating rest card leads: it was
+                                // earned already, and spending it is the child's intent.
+                                val parkedReward = remember {
+                                    PolicyModeCoordinator.parkedQuizRewardSeconds()
+                                }
+                                if (parkedReward > 0L) {
+                                    LockActionButton(
+                                        label = stringResource(
+                                            R.string.policy_spend_quiz_reward,
+                                            (parkedReward / 60L).coerceAtLeast(1L),
+                                        ),
+                                        onClick = {
+                                            actionMessage = null
+                                            scope.launch {
+                                                val result = withContext(Dispatchers.Default) {
+                                                    PolicyModeCoordinator.spendParkedQuizReward()
+                                                }
+                                                if (result is SessionStartResult.Rejected) {
+                                                    actionMessage = rejectMessage(result.reason)
+                                                }
+                                            }
+                                        },
+                                        primary = true,
+                                        accent = true,
+                                        width = 320.dp,
+                                        onFocused = { actionFocused(LockAction.CONFIRM_START, it) },
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                }
                                 if (quizAvailable) {
                                     LockActionButton(
                                         label = quizLabel,

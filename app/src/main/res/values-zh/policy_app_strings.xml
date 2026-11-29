@@ -18,6 +18,7 @@
     <string name="policy_manual_waiting_title">等待家长确认</string>
     <string name="policy_manual_waiting_body">每次娱乐时间都需要家长确认并选择时长。</string>
     <string name="policy_manual_confirm">开启单次使用</string>
+    <string name="policy_spend_quiz_reward">使用 %d 分钟答题奖励</string>
     <string name="policy_manual_pin_title">家长密码</string>
     <string name="policy_manual_pin_note">输入密码后立即开始本次 %1$d 分钟使用。</string>
     <string name="policy_manual_choose_duration">选择本次时长</string>

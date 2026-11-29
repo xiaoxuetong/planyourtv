@@ -1764,6 +1764,24 @@ object PolicyModeCoordinator {
     }
 
     /**
+     * Parks a quiz reward earned from the floating rest card while the rest is still running.
+     * False outside rule modes or when the ledger write failed; the caller then falls back to
+     * a normal start so the earned time is not lost.
+     */
+    fun parkQuizReward(earnedSeconds: Long): Boolean =
+        LocalPolicyRuntime.parkQuizReward(earnedSeconds)
+
+    /** The parked quiz reward, in seconds; 0 = nothing parked. */
+    fun parkedQuizRewardSeconds(): Long = LocalPolicyRuntime.parkedQuizRewardSeconds()
+
+    /** Spends the parked reward: starts the session once the rest is over. */
+    fun spendParkedQuizReward(): SessionStartResult {
+        val result = LocalPolicyRuntime.spendParkedQuizReward()
+        if (result is SessionStartResult.Started) publishCurrent()
+        return result
+    }
+
+    /**
      * Hosted control-plane start. The caller (command admission) has already verified TV
      * presence, the signed envelope and the command TTL; the executor repeats every policy check
      * locally against the cached config and epoch.

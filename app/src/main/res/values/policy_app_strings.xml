@@ -18,6 +18,7 @@
     <string name="policy_manual_waiting_title">Waiting for a parent</string>
     <string name="policy_manual_waiting_body">A parent confirms each entertainment segment and chooses its length.</string>
     <string name="policy_manual_confirm">Start one session</string>
+    <string name="policy_spend_quiz_reward">Use %d min quiz reward</string>
     <string name="policy_manual_pin_title">Parent PIN</string>
     <string name="policy_manual_pin_note">The %1$d min session starts as soon as the PIN is accepted.</string>
     <string name="policy_manual_choose_duration">Choose this segment</string>

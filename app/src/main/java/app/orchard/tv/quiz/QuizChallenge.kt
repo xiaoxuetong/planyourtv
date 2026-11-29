@@ -84,12 +84,19 @@ object QuizChallenge {
          */
         data class Rejected(val message: String) : ReviewOutcome
 
+        /**
+         * The round finished while the rest was running: [seconds] were parked for the
+         * lock screen to start after the rest, and the quiz record has been cleared.
+         */
+        data class Parked(val seconds: Int) : ReviewOutcome
+
         /** Stable label for logs; R8 renames the classes themselves in release builds. */
         fun logLabel(): String = when (this) {
             Started -> "STARTED"
             Cleared -> "CLEARED"
             is Failed -> "FAILED($code)"
             is Rejected -> "REJECTED"
+            is Parked -> "PARKED($seconds)"
         }
     }
 
@@ -129,7 +136,10 @@ object QuizChallenge {
         val policyReady = (localMode || hostedMode) &&
             policy.activation == Activation.MANUAL &&
             !policy.noTimedApps &&
-            (policy.lockReason == LockReason.MANUAL_WAITING || redeemManual ||
+            (policy.lockReason == LockReason.MANUAL_WAITING ||
+                // The floating rest card offers a round while the rest runs; a round
+                // finished there parks its reward until the rest is over (see review).
+                policy.lockReason == LockReason.RESTING || redeemManual ||
                 manualPending) &&
             policy.sessionState != SessionState.ACTIVE
         PolicyFlowTrace.event(
@@ -757,6 +767,22 @@ object QuizChallenge {
             if (!QuizSessionStore.saveSession(starting)) return ReviewOutcome.Failed("STORAGE")
             // Do not refresh here: the UI is already showing the review, and
             // publishing STARTING would make it try to resume concurrently.
+        }
+
+        // A round finished while the rest is still running parks its earned seconds: the
+        // floating rest card answered without pulling the app off the screen, and the rest
+        // itself must run out on its own clock. LocalPolicyRuntime starts the session when
+        // the rest ends, from the lock screen's "use reward" button.
+        val policy = PolicyModeCoordinator.state.value
+        if (policy.lockReason == LockReason.RESTING) {
+            val parked = PolicyModeCoordinator.parkQuizReward(earnedSeconds.toLong())
+            if (parked) {
+                QuizSessionStore.clearSession()
+                QuizRuntime.refresh()
+                return ReviewOutcome.Parked(earnedSeconds)
+            }
+            // Parking failed (storage): fall through and try a normal start, so the
+            // earned time is not lost to a write error.
         }
 
         val startResult = runCatching {

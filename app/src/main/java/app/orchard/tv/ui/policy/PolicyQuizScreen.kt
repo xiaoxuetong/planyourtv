@@ -2350,6 +2350,11 @@ private fun QuizReviewScreen(
                 when (outcome) {
                     QuizChallenge.ReviewOutcome.Started -> onStarted()
                     QuizChallenge.ReviewOutcome.Cleared -> onComplete()
+                    is QuizChallenge.ReviewOutcome.Parked -> {
+                        // Parked only happens from the floating rest card; the lock screen
+                        // never completes a review while resting. Treat like a completion.
+                        onComplete()
+                    }
                     is QuizChallenge.ReviewOutcome.Failed -> localError = outcome.code
                     is QuizChallenge.ReviewOutcome.Rejected -> serverError = outcome.message
                 }
