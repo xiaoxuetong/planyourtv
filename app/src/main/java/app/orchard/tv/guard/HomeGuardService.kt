@@ -248,6 +248,9 @@ class HomeGuardService : AccessibilityService() {
                 bringHome = { goHome() },
             )
             PolicyModeCoordinator.state.collect { state ->
+                // While a rest is running the rest card owns the screen; fronting the lock
+                // surface here would fight it (and the card) for the foreground.
+                if (state.lockReason == com.planyourtv.policy.LockReason.RESTING) return@collect
                 val edge = relay.onState(state) ?: return@collect
                 Log.i(TAG, "policy: $edge; bringing the lock screen forward")
             }
@@ -1765,8 +1768,9 @@ class HomeGuardService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent): Boolean {
         keySeen = true
         if (!GuardSetup.isUserUnlocked(this)) return false
-        // The floating rest card owns the remote while it is up: OK opens the quiz and
-        // drives it. Other keys pass to the paused app behind, as they would without it.
+        // The guard overlay (rest countdown / quiz round) owns the remote while it is up:
+        // OK pauses playback under the rest face; the quiz face takes the window's focus
+        // and drives itself. Other keys pass to the app behind the rest face.
         if (RestQuizOverlay.onKeyEvent(event)) return true
         if (event.keyCode in VOLUME_KEYS) {
             return if (filteringForCecOnly || (isDefaultHome() && defaultHomeNeedsHomeFilter)) {

@@ -637,6 +637,16 @@ private fun MainPage(
                 onClick = { PolicyProduct.openParentSettings() },
                 trailing = "›",
             )
+            // The child's time balance (parked quiz reward, today's budget), right under
+            // the parent center: it reads the same V44 route plan the lock screen does.
+            if (childRestricted) {
+                MenuRow(
+                    Glyph.Check,
+                    stringResource(R.string.cc_time_balance),
+                    onClick = { vm.overlay = Overlay.Balance },
+                    trailing = "›",
+                )
+            }
             // The notice appears only once, on a fresh install; this row is where the state stays
             // visible to a parent afterwards. It is hidden in child and study modes with the rest
             // of the parent-facing rows above.

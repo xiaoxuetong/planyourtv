@@ -443,4 +443,12 @@
     <string name="policy_parent_web_pair_qr_failed">二维码生成失败，请手动输入配对码。</string>
     <string name="policy_parent_web_pair_hint">配对成功后，电视上的家长中心会关闭，改由手机继续编辑。</string>
     <string name="cloud_unbound_child_mode_off">云端已解绑，儿童模式已关闭。如需继续限制，请在电视上手动开启儿童模式。</string>
+
+    <string name="balance_title">时长余额</string>
+    <string name="balance_subtitle">答题奖励与今日娱乐时间</string>
+    <string name="balance_parked">时长余额（答题已存）</string>
+    <string name="balance_remaining_today">今日还可用</string>
+    <string name="balance_quiz_used_today">今日答题已得（次）</string>
+    <string name="balance_earnable_now">今日还可获得</string>
+    <string name="cc_time_balance">时长余额</string>
 </resources>

@@ -80,6 +80,8 @@ sealed interface Overlay {
     data class Pin(val mode: PinMode, val onDone: () -> Unit) : Overlay
     /** Setting up Kids and Elders mode (Restricted), from Personalize. */
     data object Kids : Overlay
+    /** The child's time-balance sheet: parked reward, today's used/remaining/earned. */
+    data object Balance : Overlay
 }
 
 enum class CcPage { Main, Inputs, InputSettings, Update, Setup }

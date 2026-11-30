@@ -8,8 +8,15 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.KeyEvent
 import android.view.View
+import app.orchard.tv.policy.QuizAudioGate
+import app.orchard.tv.policy.LockAudioGate
 import app.orchard.tv.quiz.QuizChallenge
 import app.orchard.tv.quiz.QuizRuntime
+import app.orchard.tv.quiz.QuizSpeechPlayer
+import app.orchard.tv.ui.policy.QuizSfx
+import app.orchard.tv.system.Sounds
+import com.planyourtv.policy.PolicyVoiceBus
+import com.planyourtv.policy.PolicyVoiceCue
 import com.planyourtv.policy.quiz.QuizSessionStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -119,6 +126,10 @@ internal class RestCardView(context: Context) : View(context) {
     private fun startTicker() {
         ticker?.cancel()
         ticker = scope.launch {
+            // The rest began over the video app: hold the quiz audio gate for the whole
+            // card's life, so players that follow focus pause and players that ignore it
+            // are paused again every tick (same chain the lock screen round uses).
+            QuizAudioGate.acquire(context)
             while (true) {
                 nowMs = System.currentTimeMillis()
                 if (phase == Phase.QUIZ) {
@@ -154,6 +165,9 @@ internal class RestCardView(context: Context) : View(context) {
                     startError = null
                     selectedIndex = 0
                     phase = Phase.QUIZ
+                    QuizSfx.install(context)
+                    PolicyVoiceBus.emit(PolicyVoiceCue.QUIZ_START)
+                    speakCurrentQuestion()
                 }
                 is QuizChallenge.BeginResult.Rejected -> {
                     startError = result.code
@@ -165,15 +179,22 @@ internal class RestCardView(context: Context) : View(context) {
         }
     }
 
+    private fun speakCurrentQuestion() {
+        val item = currentItem ?: return
+        QuizSpeechPlayer.speakQuestion(context, item)
+    }
+
     /** Raw key handling routed by the guard's filter. True when the key was consumed. */
     fun onKey(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN) return false
         return when (phase) {
+            // OK pauses the playback under the card (the same chain the lock
+            // screen uses); the rest keeps running and cannot be exited.
             Phase.REST -> when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_NUMPAD_ENTER,
                 -> {
-                    beginQuizPhase()
+                    LockAudioGate.pauseOthersNow(context, "rest-card")
                     true
                 }
                 else -> false
@@ -199,7 +220,11 @@ internal class RestCardView(context: Context) : View(context) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
                 KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_BACK,
                 -> {
-                    onQuizRoundDone?.invoke()
+                    // The rest is still running: go back to the countdown face instead of
+                    // tearing the window down (evaluate would immediately put it back).
+                    phase = Phase.REST
+                    quizStarted = false
+                    invalidate()
                     true
                 }
                 else -> false
@@ -218,6 +243,8 @@ internal class RestCardView(context: Context) : View(context) {
         val count = item.options.size
         if (count <= 0) return
         selectedIndex = ((selectedIndex + delta) % count + count) % count
+        Sounds.focusMoved()
+        QuizSpeechPlayer.stop()
         invalidate()
     }
 
@@ -227,16 +254,31 @@ internal class RestCardView(context: Context) : View(context) {
         scope.launch {
             val outcome = QuizChallenge.answer(chosen, timedOut, System.currentTimeMillis())
             if (outcome is QuizChallenge.AnswerOutcome.Answered) {
-                val feedback = session?.run
-                lastCorrect = feedback?.let { r ->
-                    item.answerIndex in (0 until item.options.size) &&
-                        // The verdict is in the stored session only after settle; read the
-                        // submitted choice against the answer now.
-                        chosen == item.answerIndex
-                } ?: false
+                lastCorrect = chosen == item.answerIndex
                 lastExplanation = item.explanation
                 phase = Phase.FEED
+                // Same audio chain the lock screen quiz uses: the short game sound under
+                // the voice line, then TTS reads the wrong answer's explanation.
+                announceAnswer(lastCorrect, timedOut)
+                if (!lastCorrect) QuizSpeechPlayer.speakAnswer(context, item)
                 invalidate()
+            }
+        }
+    }
+
+    private fun announceAnswer(correct: Boolean, timedOut: Boolean) {
+        when {
+            timedOut -> {
+                QuizSfx.play(QuizSfx.Event.TIMEOUT)
+                PolicyVoiceBus.emit(PolicyVoiceCue.QUIZ_TIMEOUT)
+            }
+            correct -> {
+                QuizSfx.play(QuizSfx.Event.CORRECT)
+                PolicyVoiceBus.emit(PolicyVoiceCue.QUIZ_CORRECT)
+            }
+            else -> {
+                QuizSfx.play(QuizSfx.Event.WRONG)
+                PolicyVoiceBus.emit(PolicyVoiceCue.QUIZ_WRONG)
             }
         }
     }
@@ -248,10 +290,13 @@ internal class RestCardView(context: Context) : View(context) {
                 is QuizChallenge.FeedbackOutcome.Resumed -> {
                     selectedIndex = 0
                     phase = Phase.QUIZ
+                    speakCurrentQuestion()
                 }
                 is QuizChallenge.FeedbackOutcome.Finished -> {
                     // The round is over: park or start per the guard state. review() knows
                     // which; here the rest is still running, so expect Parked.
+                    QuizSfx.play(QuizSfx.Event.SETTLE)
+                    PolicyVoiceBus.emit(PolicyVoiceCue.QUIZ_SETTLE)
                     val review = QuizChallenge.completeReview(targetPackage = null)
                     when (review) {
                         is QuizChallenge.ReviewOutcome.Parked -> {
@@ -317,8 +362,15 @@ internal class RestCardView(context: Context) : View(context) {
         val text = String.format(Locale.US, "%d:%02d", restRemaining / 60, restRemaining % 60)
         drawCentered(canvas, text, titlePaint, cx, top + ringRadius)
         val hintY = top + ringRadius * 2 + dp(48f)
-        drawCentered(canvas, "护眼休息中", bodyPaint, cx, hintY)
-        drawCentered(canvas, "按 OK 答题可赚时长", dimPaint, cx, hintY + dp(40f))
+        drawCentered(canvas, "护眼休息中 · 按 OK 暂停播放", bodyPaint, cx, hintY)
+        // A card with a reward parked answers nothing; the rest itself runs
+        // to zero and the close button below is the only exit.
+        if (parkedSeconds > 0) {
+            drawCentered(
+                canvas, "已存 ${parkedSeconds / 60} 分钟奖励，休息结束后可用",
+                dimPaint, cx, hintY + dp(40f),
+            )
+        }
     }
 
     private fun drawQuiz(canvas: Canvas, rect: RectF) {
@@ -362,14 +414,15 @@ internal class RestCardView(context: Context) : View(context) {
     private fun drawDone(canvas: Canvas, rect: RectF) {
         val cx = rect.centerX()
         if (parkedSeconds > 0) {
+            val minutes = (parkedSeconds + 59) / 60
             drawCentered(canvas, "本关完成", titlePaint, cx, rect.centerY() - dp(40f))
-            drawCentered(canvas, "奖励 $parkedSeconds 分钟已存好", bodyPaint, cx, rect.centerY() + dp(10f))
-            drawCentered(canvas, "休息结束后在锁屏上使用", dimPaint, cx, rect.centerY() + dp(52f))
-            drawCentered(canvas, "按 OK 关闭", dimPaint, cx, rect.bottom - dp(36f))
+            drawCentered(canvas, "奖励 $minutes 分钟已存好", bodyPaint, cx, rect.centerY() + dp(10f))
+            drawCentered(canvas, "休息结束后自动使用", dimPaint, cx, rect.centerY() + dp(52f))
+            drawCentered(canvas, "按 OK 返回休息倒计时", dimPaint, cx, rect.bottom - dp(36f))
         } else {
             drawCentered(canvas, "本关没有可用的奖励", bodyPaint, cx, rect.centerY() - dp(20f))
             drawCentered(canvas, doneFailedCode ?: "", dimPaint, cx, rect.centerY() + dp(20f))
-            drawCentered(canvas, "按 OK 关闭", dimPaint, cx, rect.bottom - dp(36f))
+            drawCentered(canvas, "按 OK 返回休息倒计时", dimPaint, cx, rect.bottom - dp(36f))
         }
     }
 
@@ -417,6 +470,8 @@ internal class RestCardView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         ticker?.cancel()
+        QuizSpeechPlayer.stop()
+        QuizAudioGate.release()
         super.onDetachedFromWindow()
     }
 }

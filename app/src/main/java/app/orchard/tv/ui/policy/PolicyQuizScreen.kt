@@ -125,6 +125,7 @@ import com.planyourtv.policy.quiz.QuizRewardProfile
 import com.planyourtv.policy.quiz.QuizScoring
 import com.planyourtv.policy.quiz.QuizScoringV6
 import com.planyourtv.policy.quiz.QuizSession
+import com.planyourtv.policy.quiz.QuizRun
 import com.planyourtv.policy.quiz.QuizSessionStatus
 import com.planyourtv.policy.quiz.QuizSubmission
 import com.planyourtv.policy.quiz.normalizeAnswerHoldSec
@@ -3202,4 +3203,461 @@ private fun rejectText(code: String): String = when (code) {
     "SOURCE_DISABLED" -> stringResource(R.string.policy_quiz_reason_source_disabled)
     "SOURCE_UNSUPPORTED" -> stringResource(R.string.policy_quiz_reason_source_unsupported)
     else -> stringResource(R.string.policy_quiz_reason_generic)
+}
+
+// ---------------------------------------------------------------------------
+// Overlay round host (2026-11-30): the full quiz round, composed inside the
+// guard's accessibility overlay instead of the desktop. Same faces, same key
+// flow; the exit gate and settlement differ (see QuizChallenge's immersive
+// extensions) and Back is routed by the overlay host, not a BackHandler.
+// ---------------------------------------------------------------------------
+
+@Composable
+internal fun QuizOverlayRoundHost(onFinished: () -> Unit) {
+    val state by QuizRuntime.state.collectAsState()
+    val context = LocalContext.current
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
+    var confirmExit by remember { mutableStateOf(false) }
+    var reward by remember { mutableStateOf<QuizReward?>(null) }
+    var errorFace by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
+    // The overlay round owns the speakers exactly like the desktop round does.
+    DisposableEffect(lifecycle, context) {
+        QuizSfx.install(context)
+        QuizAudioGate.acquire(context)
+        onDispose {
+            QuizAudioGate.release()
+            QuizSfx.release()
+            QuizSpeechPlayer.stop()
+        }
+    }
+
+    val session = state.session
+
+    when {
+        errorFace != null -> {
+            QuizFeedbackRecovery {
+                QuizSpeechPlayer.stop()
+                QuizChallenge.abandon()
+                onFinished()
+            }
+        }
+        session == null -> {
+            // A desktop request keeps the window up through the start (the levels/
+            // start card the desktop showed); without a request there is nothing to
+            // show, so the overlay closes.
+            if (app.orchard.tv.policy.OverlayQuizRequest.request.value == null) {
+                onFinished()
+            } else {
+                QuizOverlayPending()
+            }
+        }
+        session.status == QuizSessionStatus.SETTLING ||
+            session.status == QuizSessionStatus.STARTING -> QuizOverlayReview(
+            session = session,
+            onComplete = onFinished,
+        )
+        session.status == QuizSessionStatus.RUNNING -> {
+            val runNow = session.run
+            if (runNow?.feedbackOpen == true) {
+                val submission = runNow.submissions.lastOrNull()
+                val answeredItem = submission?.let { sub ->
+                    session.items.firstOrNull { it.questionId == sub.questionId }
+                }
+                if (submission != null && answeredItem != null) {
+                    if (submission.correct) {
+                        // Correct answers skip the feedback page, exactly like the
+                        // desktop round: flash the reward, close the feedback at once.
+                        val minutes = QuizScoring.rewardMinutes(
+                            answeredItem.difficulty,
+                            session.config,
+                        )
+                        LaunchedEffect(submission.answeredAt) {
+                            reward = QuizReward(
+                                answeredAt = submission.answeredAt,
+                                minutes = minutes,
+                            )
+                            QuizSfx.play(QuizSfx.Event.CORRECT)
+                            PolicyVoiceBus.emit(PolicyVoiceCue.QUIZ_CORRECT)
+                            QuizChallenge.closeFeedback()
+                        }
+                    } else {
+                        QuizOverlayFeedback(submission, answeredItem, session)
+                    }
+                } else {
+                    QuizChallenge.abandon()
+                    onFinished()
+                }
+            } else {
+                val item = session.items.getOrNull(session.run?.index ?: 0)
+                if (item == null) {
+                    QuizChallenge.abandon()
+                    onFinished()
+                } else {
+                    QuizOverlayQuestion(item, session, onAskExit = { confirmExit = true })
+                }
+            }
+        }
+        else -> {
+            if (app.orchard.tv.policy.OverlayQuizRequest.request.value != null &&
+                state.sessionState == "none"
+            ) {
+                // The start was refused (no count left, no bank): explain on the
+                // overlay and return to the desktop.
+                QuizOverlayStartRefused(onClose = onFinished)
+            } else {
+                onFinished()
+            }
+        }
+    }
+
+    reward?.let { burst ->
+        QuizRewardBurst(burst, onDone = { reward = null })
+    }
+
+    if (confirmExit) {
+        QuizExitConfirm(
+            onCancel = { confirmExit = false },
+            onConfirm = {
+                confirmExit = false
+                QuizSpeechPlayer.stop()
+                // The child's exit settles the round as it stands; completeReview
+                // starts the earned session (or parks it during a rest) itself.
+                scope.launch {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        QuizChallenge.completeReview(targetPackage = null)
+                    }
+                    onFinished()
+                }
+            },
+        )
+    }
+}
+
+/**
+ * The overlay's question face: the same composed body as the desktop's
+ * [QuizQuestionPage], with the exit button gated by the immersive minimum.
+ * The exit press opens the desktop's own confirm dialog rendering here.
+ */
+@Composable
+private fun QuizOverlayQuestion(
+    item: QuizItem,
+    session: QuizSession,
+    onAskExit: () -> Unit,
+) {
+    val context = LocalContext.current
+    val config = session.config
+    val run = session.run ?: return
+    val canExit = QuizChallenge.canExitImmersive()
+    val exitFocus = remember(item.questionId) { FocusRequester() }
+    var needsSelection by remember(item.questionId) { mutableStateOf(false) }
+    var submitting by remember(item.questionId) { mutableStateOf(false) }
+    var selectedIndices by remember(item.questionId) { mutableStateOf(emptySet<Int>()) }
+    var error by remember(item.questionId) { mutableStateOf(false) }
+    var remaining by remember(item.questionId, run.deadlineAt) {
+        mutableLongStateOf(QuizChallenge.remainingSeconds())
+    }
+    val promptFocus = remember(item.questionId) { FocusRequester() }
+    val optionFocuses = remember(item.questionId, item.options.size) {
+        List(item.options.size) { FocusRequester() }
+    }
+    val confirmFocus = remember(item.questionId) { FocusRequester() }
+    val scope = rememberCoroutineScope()
+
+    fun submit(selected: List<Int>, timedOut: Boolean) {
+        if (submitting) return
+        QuizSpeechPlayer.stop()
+        submitting = true
+        error = false
+        needsSelection = false
+        val answeredAt = System.currentTimeMillis()
+        scope.launch {
+            val outcome = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                QuizChallenge.answer(selected, timedOut, answeredAt)
+            }
+            when (outcome) {
+                QuizChallenge.AnswerOutcome.Answered -> {
+                    val latest = QuizRuntime.state.value.session?.run?.submissions?.lastOrNull()
+                    if (latest != null) announceAnswer(latest.correct, latest.timedOut)
+                }
+                is QuizChallenge.AnswerOutcome.Failed -> {
+                    submitting = false
+                    error = true
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(item.questionId, run.deadlineAt) {
+        remaining = QuizChallenge.remainingSeconds()
+        while (isActive) {
+            val left = QuizChallenge.remainingSeconds()
+            remaining = left
+            if (left <= 0L) {
+                submit(emptyList(), true)
+                break
+            }
+            kotlinx.coroutines.delay(1_000)
+        }
+    }
+    LaunchedEffect(item.questionId) {
+        withFrameNanos { }
+        runCatching { promptFocus.requestFocus() }
+    }
+    LaunchedEffect(item.questionId) {
+        QuizSpeechPlayer.speakQuestion(context, item)
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        QuizOverlayQuestionBody(
+            item = item,
+            session = session,
+            run = run,
+            remaining = remaining,
+            submitting = submitting,
+            error = error,
+            needsSelection = needsSelection,
+            selectedIndices = selectedIndices,
+            canExit = canExit,
+            promptFocus = promptFocus,
+            optionFocuses = optionFocuses,
+            confirmFocus = confirmFocus,
+            exitFocus = exitFocus,
+            onOptionClick = { index ->
+                if (item.isMultipleChoice) {
+                    selectedIndices = if (index in selectedIndices) {
+                        selectedIndices - index
+                    } else {
+                        selectedIndices + index
+                    }
+                    needsSelection = false
+                } else {
+                    submit(listOf(index), false)
+                }
+            },
+            onConfirmMultiple = {
+                if (selectedIndices.isEmpty()) {
+                    error = false
+                    needsSelection = true
+                } else {
+                    submit(selectedIndices.sorted(), false)
+                }
+            },
+            onAskExit = {
+                QuizSpeechPlayer.stop()
+                onAskExit()
+            },
+        )
+    }
+}
+
+@Composable
+private fun QuizOverlayQuestionBody(
+    item: QuizItem,
+    session: QuizSession,
+    run: QuizRun,
+    remaining: Long,
+    submitting: Boolean,
+    error: Boolean,
+    needsSelection: Boolean,
+    selectedIndices: Set<Int>,
+    canExit: Boolean,
+    promptFocus: FocusRequester,
+    optionFocuses: List<FocusRequester>,
+    confirmFocus: FocusRequester,
+    exitFocus: FocusRequester,
+    onOptionClick: (Int) -> Unit,
+    onConfirmMultiple: () -> Unit,
+    onAskExit: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 32.dp, vertical = 16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                BasicText(
+                    stringResource(R.string.policy_quiz_challenge_kicker),
+                    style = Type.Caption.copy(color = Palette.SecondaryLabel),
+                )
+                Spacer(Modifier.height(2.dp))
+                BasicText(
+                    stringResource(
+                        R.string.policy_quiz_progress,
+                        run.index + 1,
+                        session.items.size,
+                    ),
+                    style = Type.Headline,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                BasicText(
+                    stringResource(R.string.policy_quiz_time_left, remaining),
+                    style = Type.Title.copy(
+                        color = when {
+                            remaining <= 5 -> Palette.Red
+                            remaining <= 10 -> Palette.Orange
+                            else -> Palette.Label
+                        },
+                    ),
+                )
+                BasicText(
+                    stringResource(
+                        R.string.policy_quiz_points_hint,
+                        QuizScoring.rewardMinutes(item.difficulty, session.config),
+                    ),
+                    style = Type.Caption.copy(
+                        color = Palette.SecondaryLabel,
+                        textAlign = TextAlign.End,
+                    ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        QuizFormatBanner(multiple = item.isMultipleChoice)
+        Spacer(Modifier.height(8.dp))
+        QuizQuestionBodyRouter(
+            item = item,
+            submitting = submitting,
+            selectedIndices = selectedIndices,
+            promptFocus = promptFocus,
+            optionFocuses = optionFocuses,
+            confirmFocus = confirmFocus,
+            exitFocus = exitFocus,
+            onOptionClick = onOptionClick,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicText(
+                when {
+                    error -> stringResource(R.string.policy_quiz_error)
+                    needsSelection -> stringResource(R.string.policy_quiz_select_at_least_one)
+                    else -> stringResource(R.string.policy_quiz_question_scroll_hint)
+                },
+                style = Type.Caption.copy(
+                    color = if (error || needsSelection) Palette.Orange else Palette.SecondaryLabel,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            if (item.isMultipleChoice) {
+                LockButton(
+                    label = stringResource(R.string.policy_quiz_confirm_answer),
+                    onClick = onConfirmMultiple,
+                    width = 200.dp,
+                    focusRequester = confirmFocus,
+                    enabled = !submitting,
+                    primary = true,
+                    onKey = linearDpadFocus(
+                        previous = optionFocuses.lastOrNull() ?: promptFocus,
+                        next = exitFocus,
+                    ),
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            // Immersive: the exit exists only past the configured minimum.
+            if (canExit) {
+                LockButton(
+                    label = stringResource(R.string.policy_quiz_exit),
+                    onClick = onAskExit,
+                    width = 160.dp,
+                    focusRequester = exitFocus,
+                    enabled = !submitting,
+                    onKey = linearDpadFocus(
+                        previous = if (item.isMultipleChoice) confirmFocus else {
+                            optionFocuses.lastOrNull() ?: promptFocus
+                        },
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/** The overlay's wrong/timeout feedback face; the desktop's page without its own exit. */
+@Composable
+private fun QuizOverlayFeedback(
+    submission: QuizSubmission,
+    item: QuizItem,
+    session: QuizSession,
+) {
+    val config = session.config
+    val holdMs = submission.feedbackHoldMs
+        ?: (normalizeAnswerHoldSec(config.answerDisplaySec) * 1_000L)
+    QuizFeedbackPage(
+        item = item,
+        submission = submission,
+        questionNumber = (session.run?.index ?: 1).coerceIn(1, session.items.size),
+        total = session.items.size,
+        isLast = (session.run?.index ?: 0) >= session.items.size,
+        rewardMinutes = QuizScoring.rewardMinutes(item.difficulty, config),
+        penaltyMinutes = QuizScoring.penaltyMinutes(item.difficulty, config),
+        holdMs = holdMs,
+    )
+}
+
+/** The overlay's report face: the same card, completing into the overlay's close. */
+@Composable
+private fun QuizOverlayReview(
+    session: QuizSession,
+    onComplete: () -> Unit,
+) {
+    // The desktop's review screen minus its target-app logic; the earned
+    // session starts behind the overlay, the overlay just leaves.
+    QuizReviewScreen(
+        session = session,
+        startTarget = null,
+        onComplete = onComplete,
+        onStarted = onComplete,
+        onDismiss = onComplete,
+        onExit = {
+            QuizSpeechPlayer.stop()
+            QuizChallenge.abandon()
+            onComplete()
+        },
+    )
+}
+
+/** The overlay's between-start-and-round face: the round is being prepared. */
+@Composable
+private fun QuizOverlayPending() {
+    BasicText(
+        stringResource(R.string.policy_quiz_loading),
+        style = Type.Title.copy(color = Palette.Label),
+    )
+}
+
+/** The overlay's refused-start face: one line of reason, Back/OK returns to the desktop. */
+@Composable
+private fun QuizOverlayStartRefused(onClose: () -> Unit) {
+    val refused by app.orchard.tv.policy.OverlayQuizRequest.refused.collectAsState()
+    val reason = refused ?: "NOT_AVAILABLE"
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        BasicText(
+            stringResource(R.string.policy_quiz_start_rejected, rejectText(reason)),
+            style = Type.Body.copy(color = Palette.Orange),
+        )
+        Spacer(Modifier.height(16.dp))
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            withFrameNanos { }
+            runCatching { focus.requestFocus() }
+        }
+        LockButton(
+            label = stringResource(R.string.policy_back),
+            onClick = onClose,
+            width = 180.dp,
+            focusRequester = focus,
+            onKey = linearDpadFocus(),
+        )
+    }
 }

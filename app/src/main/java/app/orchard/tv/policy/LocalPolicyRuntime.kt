@@ -3173,6 +3173,19 @@ object LocalPolicyRuntime {
             breakUntil = 0L
             lastSessionEndedAt = 0L
             checkpointRuntime(durable = true)
+            // A reward parked during the rest starts the next session itself, so the video
+            // app in front is never pulled off the screen by the lock desktop.
+            if (pendingQuizRewardSeconds > 0L && session == null && !studyMode) {
+                val result = spendParkedQuizReward()
+                PolicyFlowTrace.event(
+                    "quiz.reward.autospent",
+                    "result" to result.javaClass.simpleName,
+                )
+                if (result is SessionStartResult.Started) {
+                    publish()
+                    return
+                }
+            }
             if (guardStatus == GuardStatus.ENFORCING && session == null && !studyMode &&
                 isScreenInteractive()
             ) {

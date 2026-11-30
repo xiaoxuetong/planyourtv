@@ -1382,13 +1382,18 @@ private fun PolicyLockScreen(
         return
     }
     if (quizMode) {
-        PolicyQuizScreen(
-            target = quizTarget,
-            onClose = {
-                quizMode = false
-                quizTarget = null
-            },
-        )
+        // The round runs in the guard's floating overlay now: the desktop stays composed
+        // underneath and no foreground switch happens. The overlay clears the request
+        // when the round ends; this face stays up so the desktop never flashes.
+        PolicyModeCoordinator.state.collectAsState()
+        androidx.compose.runtime.LaunchedEffect(quizTarget) {
+            app.orchard.tv.policy.OverlayQuizRequest.open(quizTarget?.packageName)
+        }
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            onDispose { app.orchard.tv.policy.OverlayQuizRequest.close() }
+        }
+        // The request stays open until the overlay finishes; this face keeps the desktop.
+        quizMode = false
         return
     }
     // Replace the sheet instead of drawing over it: the buttons underneath must not keep

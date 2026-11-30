@@ -49,6 +49,9 @@ object QuizChallenge {
     const val LOCAL_BANK_SESSION_SOURCE = "local-bank"
     private const val LOCAL_BANK_SESSION_TTL_MS = 7L * 24 * 60 * 60 * 1000L
 
+    /** Questions one immersive extension draws from the bank. */
+    private const val defaultQuizBatchCount = 10
+
     /** Single-flight for the hosted HTTP settlement; @Synchronized cannot wrap suspend. */
     private val hostedReviewMutex = Mutex()
 
@@ -613,6 +616,17 @@ object QuizChallenge {
             return FeedbackOutcome.Resumed
         }
 
+        // Immersive local round past its configured size: draw another batch from
+        // the bank instead of settling, unless the bank is dry. The child leaves
+        // with the exit button, which calls completeReview.
+        if (!isCloudSession(session)) {
+            val appended = extendRound(defaultQuizBatchCount, nowMs)
+            if (appended > 0) {
+                QuizRuntime.refresh()
+                return FeedbackOutcome.Resumed
+            }
+        }
+
         val config = session.config
         // v6 local rounds use the frozen seconds profile and v5 local rounds the
         // minute engine ([QuizSettlement]); cloud rounds stay backend-authoritative
@@ -675,6 +689,89 @@ object QuizChallenge {
                 earnedSeconds,
             ),
         )
+    }
+
+    // ---- Immersive answering (2026-11-30) ----
+    //
+    // The configured pullCount is now the MINIMUM questions of a round, not its
+    // length. Once the last reserved question is answered, the round keeps going:
+    // closeFeedback draws another batch from the same bank instead of settling, and
+    // the child leaves with the exit button the UI shows only after the minimum.
+    // Only local bank rounds support this; cloud rounds stay backend-authoritative.
+
+    /** True when the round has answered at least the configured minimum questions. */
+    fun canExitImmersive(): Boolean {
+        val session = QuizRuntime.state.value.session ?: return true
+        if (isCloudSession(session)) return true
+        val run = session.run ?: return true
+        return run.submissions.size >= session.config.pullCount
+    }
+
+    /**
+     * Appends up to [count] more questions from the session's own bank to the running
+     * round. Returns the number actually appended; 0 means the bank is dry. Used only
+     * by the immersive round face when it runs past the configured round size.
+     */
+    @Synchronized
+    fun extendRound(count: Int, nowMs: Long = System.currentTimeMillis()): Int {
+        if (count <= 0) return 0
+        val session = QuizRuntime.state.value.session ?: return 0
+        if (session.status != QuizSessionStatus.RUNNING) return 0
+        if (isCloudSession(session)) return 0
+        val run = session.run ?: return 0
+        if (run.feedbackOpen) return 0
+        val cacheScope = QuizRecovery.scopeFor(session, PolicyModeCoordinator.state.value.deviceNo)
+            ?: return 0
+        // The round's level is frozen only by its questions; re-resolving the parent's
+        // current first level would switch scope mid-round. Instead reserve from the
+        // whole local scope, which the bank treats exactly like a fresh draw.
+        val reserved = try {
+            QuizQuestionCache.reserveForRound(
+                count = count,
+                sessionId = session.id,
+                scopeKey = cacheScope,
+                minRequired = 1,
+                nowMs = nowMs,
+                subjectUserId = FamilyHub.state.value.activeUserId
+                    .takeIf { FamilyHub.state.value.ready },
+            )
+        } catch (_: QuizQuestionCache.CacheException) {
+            return 0
+        }
+        if (reserved.isEmpty()) return 0
+        val published = reserved.map { cached ->
+            cached.question.copy(
+                cacheId = cached.cacheId,
+                sourceKind = cached.sourceKind,
+                sourceRef = cached.sourceRef.orEmpty(),
+                timeLimitSec = session.config.defaultTimeLimitSec,
+                recommendedTimeSec = session.config.defaultTimeLimitSec,
+            )
+        }
+        val items = if (session.config.shuffleOptions) {
+            shuffleOptions(published)
+        } else {
+            published
+        }
+        val last = session.items.lastOrNull() ?: return 0
+        val firstDeadline = nowMs + items[0].timeLimitSec * 1_000L
+        val extended = session.copy(
+            items = session.items + items,
+            run = run.copy(
+                // The child came from the last question's feedback; the new
+                // question's clock starts here.
+                deadlineAt = firstDeadline,
+                feedbackRemainingMs = 0L,
+            ),
+            updatedAt = nowMs,
+        )
+        if (!QuizSessionStore.saveSession(extended)) {
+            QuizQuestionCache.settleRound(session.id, cacheScope, emptyList(), nowMs)
+            return 0
+        }
+        QuizRuntime.refresh()
+        PolicyFlowTrace.event("quiz.round.extend", "appended" to items.size)
+        return items.size
     }
 
     /** Clears the round. The next tap starts from the bank again. */

@@ -1178,6 +1178,13 @@ fun HomeScreen(
             onDismiss = { vm.overlay = Overlay.Wallpaper },
         )
 
+        // From the control center menu; Back returns to the menu.
+        if (overlay is Overlay.Balance) {
+            app.orchard.tv.ui.policy.BalanceSheet(
+                onDismiss = { vm.overlay = Overlay.ControlCenter() },
+            )
+        }
+
         val pin = overlay as? Overlay.Pin
         PinPad(
             visible = pin != null,
