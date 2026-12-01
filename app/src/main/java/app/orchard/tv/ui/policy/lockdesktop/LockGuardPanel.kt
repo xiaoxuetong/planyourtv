@@ -89,6 +89,7 @@ fun LockGuardPanel(
     val volumeFocus = remember { FocusRequester() }
     val brightnessFocus = remember { FocusRequester() }
     val inputsFocus = remember { FocusRequester() }
+    val balanceFocus = remember { FocusRequester() }
     val exitFocus = remember { FocusRequester() }
     // The switch is the parent's decision; sourceEntriesAllowed() is the same gate Control
     // Center uses, and it no longer requires a running session (the lock screen itself is not
@@ -116,7 +117,7 @@ fun LockGuardPanel(
             showInputs -> inputsFocus
             showsVolume -> volumeFocus
             hasBrightness -> brightnessFocus
-            else -> exitFocus
+            else -> balanceFocus
         }
         runCatching { target.requestFocus() }
     }
@@ -225,18 +226,35 @@ fun LockGuardPanel(
                     )
                     Spacer(Modifier.height(6.dp))
                 }
+                // The child's time balance (parked quiz reward, today's budget). The same
+                // sheet Home's control center opens; Back returns here.
+                MenuRow(
+                    glyph = Glyph.Check,
+                    text = stringResource(R.string.cc_time_balance),
+                    onClick = {
+                        onDismiss()
+                        vm.overlay = app.orchard.tv.Overlay.Balance
+                    },
+                    focusRequester = balanceFocus,
+                    modifier = Modifier.focusProperties {
+                        up = when {
+                            hasBrightness -> brightnessFocus
+                            showsVolume -> volumeFocus
+                            showInputs -> inputsFocus
+                            else -> balanceFocus
+                        }
+                        down = exitFocus
+                        left = exitFocus
+                        right = exitFocus
+                    },
+                )
                 MenuRow(
                     glyph = Glyph.Shield,
                     text = stringResource(R.string.policy_exit_child_mode),
                     onClick = onExitChildMode,
                     focusRequester = exitFocus,
                     modifier = Modifier.focusProperties {
-                        up = when {
-                            hasBrightness -> brightnessFocus
-                            showsVolume -> volumeFocus
-                            showInputs -> inputsFocus
-                            else -> exitFocus
-                        }
+                        up = balanceFocus
                         down = exitFocus
                         left = exitFocus
                         right = exitFocus

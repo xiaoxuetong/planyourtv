@@ -1,21 +1,32 @@
 package app.orchard.tv.policy
 
+import android.content.Context
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.OnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -28,29 +39,64 @@ import androidx.lifecycle.LifecycleEventObserver
 import app.orchard.tv.quiz.QuizChallenge
 import app.orchard.tv.quiz.QuizRecovery
 import app.orchard.tv.quiz.QuizRuntime
+import app.orchard.tv.ui.policy.LockButton
 import app.orchard.tv.ui.policy.QuizOverlayRoundHost
+import app.orchard.tv.ui.policy.linearDpadFocus
 import com.planyourtv.policy.LockReason
 import com.planyourtv.policy.PolicyMode
+import com.planyourtv.policy.PolicyUiState
+import com.planyourtv.policy.SessionStartResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The composed root of the guard overlay. One window, two faces:
+ * The composed root of the guard overlay. One window, three faces:
  *
  *  - REST: the rest countdown, huge, centered; OK is consumed by the object's key
  *    filter (pause playback), nothing here is focusable.
  *  - QUIZ: while a quiz session is running or settling, the full challenge faces
  *    render over the veil, the same composed tree the desktop entry shows.
+ *  - CHOICE: the rest just ended — 继续观看 / 答题闯关 / 返回首页, focusable.
  *
  * The mode is read from the live states, so one window flips between faces without
  * being rebuilt: a round starting under the rest simply covers the veil.
  */
+/**
+ * The overlay window has no Activity behind it, so the composed faces' BackHandlers would
+ * crash on the missing LocalOnBackPressedDispatcherOwner (the settle-time field crash).
+ * This owner answers the local with a dispatcher whose callbacks are never invoked by a
+ * key event — the overlay's key filter consumes Back itself — it exists only so the faces
+ * compose safely.
+ */
+private class OverlayBackOwner(
+    override val lifecycle: Lifecycle,
+) : OnBackPressedDispatcherOwner {
+    override val onBackPressedDispatcher = OnBackPressedDispatcher()
+}
+
 @Composable
 fun RestOverlayRoot() {
     val policy by PolicyModeCoordinator.state.collectAsState()
     val quizState by QuizRuntime.state.collectAsState()
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+
+    CompositionLocalProvider(
+        androidx.activity.compose.LocalOnBackPressedDispatcherOwner provides
+            OverlayBackOwner(lifecycle),
+    ) {
+        OverlayRootBody(policy, quizState, context, lifecycle)
+    }
+}
+
+@Composable
+private fun OverlayRootBody(
+    policy: PolicyUiState,
+    quizState: QuizRuntime.UiState,
+    context: Context,
+    lifecycle: Lifecycle,
+) {
 
     // The playback pause for the whole overlay follows the same chain as the quiz
     // round: focus held for the overlay's life + other sessions paused every tick.
@@ -97,6 +143,18 @@ fun RestOverlayRoot() {
     val resting = policy.mode != PolicyMode.NONE &&
         policy.lockReason == LockReason.RESTING &&
         policy.restRemainingSeconds > 0L
+    // The rest just ended: keep the veil up with the three-button choice instead of
+    // tearing the window down at once. Armed the moment the countdown crosses zero —
+    // the policy flip away from RESTING would otherwise close the overlay in the same
+    // frame.
+    var restJustEnded by remember { mutableStateOf(false) }
+    LaunchedEffect(policy.restRemainingSeconds, policy.lockReason) {
+        if (policy.lockReason == LockReason.RESTING) {
+            if (policy.restRemainingSeconds <= 0L) restJustEnded = true
+        } else if (restJustEnded) {
+            // Keep the choice face: the child has not picked yet.
+        }
+    }
     val quizRequest by OverlayQuizRequest.request.collectAsState()
     val sessionState = quizState.sessionState
     val inRound = sessionState == "running" || sessionState == "settling" ||
@@ -118,28 +176,128 @@ fun RestOverlayRoot() {
         }
     }
 
-    // The guard filter hands keys to the window while the round faces are up, and the
-    // window follows the face's focus need (quiz focusable, rest NOT_FOCUSABLE).
+    // The guard filter hands keys to the window while the round or choice faces are up
+    // (both focusable); the rest face keeps the remote with the app underneath.
+    val choiceFace = restJustEnded && !inRound && quizRequest == null
     SideEffect {
-        RestQuizOverlay.quizActive = inRound
-        RestQuizOverlay.onFocusableChanged?.invoke(inRound)
+        RestQuizOverlay.quizActive = inRound || choiceFace
+        RestQuizOverlay.onFocusableChanged?.invoke(inRound || choiceFace)
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0x99101827), Color(0x9903060C)))),
+            // Near-opaque black: the video must not read through the quiz and rest
+            // faces (the child would watch through the round), so only a hint of the
+            // app underneath stays visible.
+            .background(Color(0xE606060C)),
         contentAlignment = Alignment.Center,
     ) {
         if (inRound || quizRequest != null) {
             QuizOverlayRoundHost(
+                targetPackage = quizRequest?.targetPackage,
                 onFinished = {
                     QuizRuntime.refresh()
                     OverlayQuizRequest.close()
                 },
             )
+        } else if (choiceFace) {
+            RestDoneChoiceFace(
+                onStartQuiz = {
+                    restJustEnded = false
+                    OverlayQuizRequest.open(null)
+                },
+                onDismiss = {
+                    restJustEnded = false
+                    RestQuizOverlay.hideNow()
+                },
+            )
         } else if (resting) {
             RestCountdownFace(seconds = policy.restRemainingSeconds)
+        }
+    }
+}
+
+/**
+ * The rest is over: three moves. 继续观看 starts a direct session (admission decides; a
+ * refusal keeps the face with a reason and the child returns to the lock through Back),
+ * 答题闯关 opens the quiz round in this same window, 返回首页 hides the window and
+ * fronts the lock desktop.
+ */
+@Composable
+private fun RestDoneChoiceFace(
+    onStartQuiz: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf("") }
+    val watchFocus = remember { FocusRequester() }
+    val quizFocus = remember { FocusRequester() }
+    val homeFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { watchFocus.requestFocus() }
+    }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        BasicText(
+            text = "休息结束",
+            style = TextStyle(
+                color = Color.White,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+        )
+        Spacer(Modifier.height(24.dp))
+        Row {
+            LockButton(
+                label = "继续观看",
+                onClick = {
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            PolicyModeCoordinator.startLocalDirectSession()
+                        }
+                        when (result) {
+                            is SessionStartResult.Started -> {
+                                // The session is real: release the window, the child keeps
+                                // the video app with the remote.
+                                RestQuizOverlay.hideNow()
+                            }
+                            is SessionStartResult.Rejected -> message = "暂时不能继续观看"
+                            SessionStartResult.Pending -> Unit
+                        }
+                    }
+                },
+                width = 180.dp,
+                focusRequester = watchFocus,
+                primary = true,
+                onKey = linearDpadFocus(next = quizFocus),
+            )
+            Spacer(Modifier.width(16.dp))
+            LockButton(
+                label = "答题闯关",
+                onClick = onStartQuiz,
+                width = 180.dp,
+                focusRequester = quizFocus,
+                onKey = linearDpadFocus(previous = watchFocus, next = homeFocus),
+            )
+            Spacer(Modifier.width(16.dp))
+            LockButton(
+                label = "返回首页",
+                onClick = {
+                    onDismiss()
+                    RestQuizOverlay.bringLockHome()
+                },
+                width = 180.dp,
+                focusRequester = homeFocus,
+                onKey = linearDpadFocus(previous = quizFocus),
+            )
+        }
+        if (message.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            BasicText(
+                text = message,
+                style = TextStyle(color = Color(0xFFFFB74D), fontSize = 18.sp),
+            )
         }
     }
 }

@@ -59,19 +59,29 @@ internal class OverlayComposeHost(
         val compose = view ?: ComposeView(service).also {
             view = it
         }
-        compose.setContent {
-            CompositionLocalProvider(
-                LocalDensity provides Density(canvasDensity(service.resources.displayMetrics)),
-            ) {
-                content()
-            }
-        }
+        // setContent only on the first add: the caller re-invokes show() on every
+        // recomposition (each policy tick), and a second setContent would tear down
+        // and rebuild the live composition every second — the loading-storm field
+        // build hit. The content is the same root for the window's whole life.
         if (!added) {
+            compose.setContent {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(canvasDensity(service.resources.displayMetrics)),
+                ) {
+                    content()
+                }
+            }
+            // Hardware-accelerated: a plain addView window on this firmware draws on a
+            // software canvas, and Compose's GraphicsLayer recording segfaults there
+            // (CanvasJNI::save, fault addr 0x0) the moment the quiz faces compose. The
+            // DreamService window never hit it because dreams are hardware accelerated
+            // by default.
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT,
             ).apply { gravity = Gravity.CENTER }
@@ -86,10 +96,12 @@ internal class OverlayComposeHost(
             registry.currentState = Lifecycle.State.RESUMED
         }
         val desiredFlags = if (focusable) {
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         } else {
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
         }
@@ -104,8 +116,11 @@ internal class OverlayComposeHost(
         val compose = view ?: return
         view = null
         added = false
+        // Immediate: the window may be mid-software-draw when hidden while a frame is
+        // pending; removeView leaves that draw to run against a detached view tree.
         runCatching {
-            (service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.removeView(compose)
+            (service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+                ?.removeViewImmediate(compose)
         }
     }
 

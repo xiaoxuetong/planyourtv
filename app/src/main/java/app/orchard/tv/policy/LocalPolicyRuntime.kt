@@ -1,12 +1,14 @@
 package app.orchard.tv.policy
 
 import android.content.Context
+import android.media.AudioManager
 import android.content.Intent
 import android.view.KeyEvent
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import app.orchard.tv.R
+import app.orchard.tv.policy.LockAudioGate
 import app.orchard.tv.quiz.QuizLaunchTarget
 import app.orchard.tv.system.BootOpen
 import com.planyourtv.policy.AccessMode
@@ -1117,11 +1119,24 @@ object LocalPolicyRuntime {
     /** Durable screen-off marker, committed before the guard/session transition it causes. */
     /**
      * Rest began over a third-party app: pause the playback so the child is not just
-     * listening through the rest. A best-effort media key — apps that ignore it simply
-     * keep playing under the floating card, nothing breaks.
+     * listening through the rest. Three layers, because players differ on this firmware:
+     * the global media key (AudioManager dispatch reaches the priority session and any
+     * app that follows the media key), the ACTION_MEDIA_BUTTON broadcast (apps with an
+     * old MediaButtonReceiver but no session), and the MediaSession pause ([LockAudioGate]
+     * needs the notification listener; without it this layer is a no-op). A player that
+     * ignores all three keeps playing under the floating card, nothing breaks.
      */
     private fun pauseMediaForRest() {
         val app = context ?: return
+        runCatching {
+            val manager = app.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val down = KeyEvent(SystemClock.uptimeMillis(), 0,
+                KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0)
+            val up = KeyEvent(SystemClock.uptimeMillis(), 0,
+                KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE, 0)
+            manager?.dispatchMediaKeyEvent(down)
+            manager?.dispatchMediaKeyEvent(up)
+        }
         runCatching {
             val down = KeyEvent(System.currentTimeMillis(), SystemClock.uptimeMillis(),
                 KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0)
@@ -1135,7 +1150,9 @@ object LocalPolicyRuntime {
                 setPackage(null)
                 putExtra(Intent.EXTRA_KEY_EVENT, up)
             }, null)
-        }.onFailure { Log.w(TAG, "media pause failed", it) }
+        }
+        LockAudioGate.pauseOthersNow(app, "rest-start")
+        Log.i(TAG, "rest: media pause dispatched")
     }
 
     private fun notePolicyScreenOff() {
@@ -3717,19 +3734,31 @@ object LocalPolicyRuntime {
                 restRemainingSeconds = 0
                 // Only a parent takeover (which is about to unlock the TV for the parent)
                 // skips the child's break.
-                if (restUntil > 0L) lockReason = LockReason.RESTING
-                else enterPostSessionWaiting()
+                if (restUntil > 0L) {
+                    lockReason = LockReason.RESTING
+                    pauseMediaForRest()
+                } else {
+                    enterPostSessionWaiting()
+                }
             }
             reportedEnd == PolicyEndReason.USER_EXIT -> {
                 restRemainingSeconds = 0
                 // Leaving early must not be a way to skip the break.
-                if (restUntil > 0L) lockReason = LockReason.RESTING
-                else enterPostSessionWaiting()
+                if (restUntil > 0L) {
+                    lockReason = LockReason.RESTING
+                    pauseMediaForRest()
+                } else {
+                    enterPostSessionWaiting()
+                }
             }
             reportedEnd == PolicyEndReason.SCREEN_OFF_TIMEOUT -> {
                 restRemainingSeconds = 0
-                if (restUntil > 0L) lockReason = LockReason.RESTING
-                else enterPostSessionWaiting()
+                if (restUntil > 0L) {
+                    lockReason = LockReason.RESTING
+                    pauseMediaForRest()
+                } else {
+                    enterPostSessionWaiting()
+                }
             }
             reportedEnd == PolicyEndReason.WINDOW_END -> {
                 restRemainingSeconds = 0
@@ -3738,8 +3767,15 @@ object LocalPolicyRuntime {
             endReason == LocalSessionEnd.SESSION_LIMIT -> {
                 restRemainingSeconds = 0
                 // The plan's snapshot covers a natural end.
-                if (restUntil > 0L) lockReason = LockReason.RESTING
-                else enterPostSessionWaiting()
+                if (restUntil > 0L) {
+                    lockReason = LockReason.RESTING
+                    // Rest began over the video app: pause the playback now, not only on a
+                    // restored rest (the restore path's pauseMediaForRest does not survive a
+                    // crash, and the child must not listen through the countdown).
+                    pauseMediaForRest()
+                } else {
+                    enterPostSessionWaiting()
+                }
             }
             else -> {
                 restRemainingSeconds = 0

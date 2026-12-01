@@ -249,9 +249,16 @@ class HomeGuardService : AccessibilityService() {
             )
             PolicyModeCoordinator.state.collect { state ->
                 // While a rest is running the rest card owns the screen; fronting the lock
-                // surface here would fight it (and the card) for the foreground.
-                if (state.lockReason == com.planyourtv.policy.LockReason.RESTING) return@collect
-                val edge = relay.onState(state) ?: return@collect
+                // surface here would fight it (and the card) for the foreground. The edge
+                // is still consumed (suppress, not skip): the relay's previous stays in
+                // sync, so the rest-end flip to MANUAL_WAITING cannot replay the stale
+                // SESSION_ENDED edge two seconds later and pull the lock desktop over the
+                // video app.
+                val edge = relay.onState(
+                    state,
+                    suppressBringHome =
+                        state.lockReason == com.planyourtv.policy.LockReason.RESTING,
+                ) ?: return@collect
                 Log.i(TAG, "policy: $edge; bringing the lock screen forward")
             }
         }
@@ -2617,6 +2624,12 @@ class HomeGuardService : AccessibilityService() {
     private fun pressHomeForStock(): Boolean {
         ownHomeAt = SystemClock.uptimeMillis()
         return performGlobalAction(GLOBAL_ACTION_HOME)
+    }
+
+    /** The guard overlay's 返回首页 button: hide the window, then front the lock desktop. */
+    fun goHomeFromOverlay() {
+        broughtBackAt = SystemClock.uptimeMillis()
+        goHome()
     }
 
     private fun goHome(woke: Boolean = false, reopenBoot: Boolean = false) {

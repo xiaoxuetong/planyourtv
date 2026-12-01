@@ -3213,7 +3213,7 @@ private fun rejectText(code: String): String = when (code) {
 // ---------------------------------------------------------------------------
 
 @Composable
-internal fun QuizOverlayRoundHost(onFinished: () -> Unit) {
+internal fun QuizOverlayRoundHost(targetPackage: String?, onFinished: () -> Unit) {
     val state by QuizRuntime.state.collectAsState()
     val context = LocalContext.current
     val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current.lifecycle
@@ -3256,11 +3256,22 @@ internal fun QuizOverlayRoundHost(onFinished: () -> Unit) {
         session.status == QuizSessionStatus.SETTLING ||
             session.status == QuizSessionStatus.STARTING -> QuizOverlayReview(
             session = session,
+            startTarget = targetPackage,
             onComplete = onFinished,
         )
         session.status == QuizSessionStatus.RUNNING -> {
-            val runNow = session.run
-            if (runNow?.feedbackOpen == true) {
+            val runNow = session.run ?: return
+            // The desktop round speaks a start line on the first question; the overlay
+            // round owns the same chain. The age guard keeps a resumed round quiet.
+            LaunchedEffect(session.id) {
+                val ageMs = System.currentTimeMillis() - runNow.startedAt
+                if (runNow.index == 0 && runNow.submissions.isEmpty() &&
+                    ageMs in 0L..5_000L
+                ) {
+                    PolicyVoiceBus.emit(PolicyVoiceCue.QUIZ_START)
+                }
+            }
+            if (runNow.feedbackOpen == true) {
                 val submission = runNow.submissions.lastOrNull()
                 val answeredItem = submission?.let { sub ->
                     session.items.firstOrNull { it.questionId == sub.questionId }
@@ -3323,10 +3334,11 @@ internal fun QuizOverlayRoundHost(onFinished: () -> Unit) {
                 confirmExit = false
                 QuizSpeechPlayer.stop()
                 // The child's exit settles the round as it stands; completeReview
-                // starts the earned session (or parks it during a rest) itself.
+                // starts the earned session (or parks it during a rest) itself,
+                // and the launch target rides along so the app opens on success.
                 scope.launch {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        QuizChallenge.completeReview(targetPackage = null)
+                        QuizChallenge.completeReview(targetPackage = targetPackage)
                     }
                     onFinished()
                 }
@@ -3593,12 +3605,15 @@ private fun QuizOverlayFeedback(
     val config = session.config
     val holdMs = submission.feedbackHoldMs
         ?: (normalizeAnswerHoldSec(config.answerDisplaySec) * 1_000L)
+    // Immersive rounds continue past the reserved items: the last reserved question is
+    // not the last of the round, so the button reads 继续 (the desktop's 查看奖励 lands
+    // only when the bank is dry and closeFeedback really settles).
     QuizFeedbackPage(
         item = item,
         submission = submission,
         questionNumber = (session.run?.index ?: 1).coerceIn(1, session.items.size),
         total = session.items.size,
-        isLast = (session.run?.index ?: 0) >= session.items.size,
+        isLast = false,
         rewardMinutes = QuizScoring.rewardMinutes(item.difficulty, config),
         penaltyMinutes = QuizScoring.penaltyMinutes(item.difficulty, config),
         holdMs = holdMs,
@@ -3609,13 +3624,15 @@ private fun QuizOverlayFeedback(
 @Composable
 private fun QuizOverlayReview(
     session: QuizSession,
+    startTarget: String?,
     onComplete: () -> Unit,
 ) {
-    // The desktop's review screen minus its target-app logic; the earned
-    // session starts behind the overlay, the overlay just leaves.
+    // The desktop's review screen minus its own confirm flow: the earned session
+    // starts behind the overlay, the launch target was confirmed by the caller,
+    // and the overlay just leaves.
     QuizReviewScreen(
         session = session,
-        startTarget = null,
+        startTarget = startTarget,
         onComplete = onComplete,
         onStarted = onComplete,
         onDismiss = onComplete,

@@ -49,9 +49,6 @@ object QuizChallenge {
     const val LOCAL_BANK_SESSION_SOURCE = "local-bank"
     private const val LOCAL_BANK_SESSION_TTL_MS = 7L * 24 * 60 * 60 * 1000L
 
-    /** Questions one immersive extension draws from the bank. */
-    private const val defaultQuizBatchCount = 10
-
     /** Single-flight for the hosted HTTP settlement; @Synchronized cannot wrap suspend. */
     private val hostedReviewMutex = Mutex()
 
@@ -616,11 +613,11 @@ object QuizChallenge {
             return FeedbackOutcome.Resumed
         }
 
-        // Immersive local round past its configured size: draw another batch from
-        // the bank instead of settling, unless the bank is dry. The child leaves
-        // with the exit button, which calls completeReview.
+        // Immersive local round past its configured size: draw the next round-sized batch
+        // from the bank instead of settling, unless the bank is dry. The child leaves with
+        // the exit button, which calls completeReview.
         if (!isCloudSession(session)) {
-            val appended = extendRound(defaultQuizBatchCount, nowMs)
+            val appended = extendRound(session.config.pullCount, nowMs)
             if (appended > 0) {
                 QuizRuntime.refresh()
                 return FeedbackOutcome.Resumed
@@ -708,6 +705,58 @@ object QuizChallenge {
     }
 
     /**
+     * Settles a RUNNING local round in place — the immersive exit path. The child leaves
+     * mid-round (past the configured minimum), so the same earned-seconds arithmetic the
+     * last-feedback settle uses applies to what is already answered. Persists SETTLING so
+     * the follow-up [completeReview] run takes its normal path. Returns the review outcome
+     * of that settle step; a failure carries the reason.
+     */
+    private fun settleRunningRound(nowMs: Long): ReviewOutcome {
+        val session = QuizRuntime.state.value.session
+            ?: return ReviewOutcome.Failed("NOT_READY")
+        val run = session.run ?: return ReviewOutcome.Failed("STATE")
+        if (run.feedbackOpen) return ReviewOutcome.Failed("FEEDBACK_HOLD")
+        val config = session.config
+        val earnedSeconds = QuizSettlement.earnedSeconds(session) ?: when {
+            session.originSchemaVersion >= 4 -> {
+                if (run.correctCount >= config.minCorrectCount) {
+                    min(
+                        run.correctCount * config.minutesPerQuestion,
+                        min(config.maxEarnedMinutes, QUIZ_MAX_EARNED_MINUTES),
+                    ) * 60
+                } else {
+                    0
+                }
+            }
+            run.correctCount >= config.minCorrectCount -> {
+                min(run.earnedPoints * config.minutesPerPoint, config.maxEarnedMinutes) * 60
+            }
+            else -> 0
+        }
+        val settling = session.copy(
+            status = QuizSessionStatus.SETTLING,
+            run = run.copy(
+                earnedMinutes = earnedSeconds / 60,
+                earnedSeconds = earnedSeconds,
+                feedbackOpen = false,
+                feedbackRemainingMs = 0L,
+            ),
+            updatedAt = nowMs,
+        )
+        if (!QuizSessionStore.saveSession(settling)) return ReviewOutcome.Failed("STORAGE")
+        QuizRecovery.scopeFor(session, PolicyModeCoordinator.state.value.deviceNo)?.let { cacheScope ->
+            QuizQuestionCache.settleRound(
+                roundId = session.id,
+                scopeKey = cacheScope,
+                answers = QuizRecovery.answerWrites(session),
+                nowMs = nowMs,
+            )
+        }
+        QuizRuntime.refresh()
+        return ReviewOutcome.Started
+    }
+
+    /**
      * Appends up to [count] more questions from the session's own bank to the running
      * round. Returns the number actually appended; 0 means the bank is dry. Used only
      * by the immersive round face when it runs past the configured round size.
@@ -719,7 +768,8 @@ object QuizChallenge {
         if (session.status != QuizSessionStatus.RUNNING) return 0
         if (isCloudSession(session)) return 0
         val run = session.run ?: return 0
-        if (run.feedbackOpen) return 0
+        // Note: feedbackOpen is expected when closeFeedback extends the finished round;
+        // only the count and the bank gate the extension.
         val cacheScope = QuizRecovery.scopeFor(session, PolicyModeCoordinator.state.value.deviceNo)
             ?: return 0
         // The round's level is frozen only by its questions; re-resolving the parent's
@@ -759,8 +809,12 @@ object QuizChallenge {
             items = session.items + items,
             run = run.copy(
                 // The child came from the last question's feedback; the new
-                // question's clock starts here.
+                // question's clock starts here, and the feedback flag must clear
+                // with it — leaving it set deadlocks the round face on the old
+                // feedback frame (the answeredAt key never changes again, so no
+                // LaunchedEffect would retry the close).
                 deadlineAt = firstDeadline,
+                feedbackOpen = false,
                 feedbackRemainingMs = 0L,
             ),
             updatedAt = nowMs,
@@ -830,6 +884,18 @@ object QuizChallenge {
     ): ReviewOutcome {
         val state = QuizRuntime.refresh()
         val session = state.session ?: return ReviewOutcome.Failed("NOT_READY")
+        // The immersive exit leaves the round RUNNING (no last-feedback settle ran);
+        // settle it here first so the same payout path applies.
+        if (session.status == QuizSessionStatus.RUNNING) {
+            if (!isCloudSession(session)) {
+                when (val settled = settleRunningRound(nowMs)) {
+                    is ReviewOutcome.Failed -> return settled
+                    else -> Unit
+                }
+                return completeReview(nowMs, targetPackage)
+            }
+            return ReviewOutcome.Failed("STATE")
+        }
         if (session.status != QuizSessionStatus.SETTLING &&
             session.status != QuizSessionStatus.STARTING &&
             session.status != QuizSessionStatus.START_FAILED

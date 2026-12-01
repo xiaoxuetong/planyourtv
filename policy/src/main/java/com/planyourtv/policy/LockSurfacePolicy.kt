@@ -57,11 +57,12 @@ class LockSurfaceRelay(
     private var previous: PolicyUiState = initialState
 
     /** @return the edge that brought Aerial forward, or null when nothing was done. */
-    fun onState(current: PolicyUiState): LockSurfaceEdge? {
+    fun onState(current: PolicyUiState, suppressBringHome: Boolean = false): LockSurfaceEdge? {
         val edge = lockSurfaceEdge(previous, current)
         // Advance even when the edge is suppressed: a skipped edge must not fire later.
         previous = current
         if (edge == null) return null
+        if (suppressBringHome) return edge
         if (isAerialInFront()) return null
         if (broughtBackRecently()) return null
         bringHome()

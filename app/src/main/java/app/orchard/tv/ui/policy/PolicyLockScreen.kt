@@ -1374,6 +1374,13 @@ private fun PolicyLockScreen(
             guardPanelOpen = false
         }
     }
+    // The quiz entry hands the round to the guard's floating overlay. The request must
+    // outlive this face's own lifetime games: a DisposableEffect inside the branch died
+    // with the quizMode=false recomposition (first field build: torn down a second after
+    // showing), and a LaunchedEffect was cancelled by the same recomposition before its
+    // body dispatched (second field build: no request at all). So the branch keeps
+    // quizMode up and follows the overlay's request flow: open is sent here once, and
+    // the face steps down only when the overlay reports the round over.
     if (recoveryMode) {
         PolicyRecoveryScreen(
             onCancel = { recoveryMode = false },
@@ -1383,17 +1390,15 @@ private fun PolicyLockScreen(
     }
     if (quizMode) {
         // The round runs in the guard's floating overlay now: the desktop stays composed
-        // underneath and no foreground switch happens. The overlay clears the request
-        // when the round ends; this face stays up so the desktop never flashes.
-        PolicyModeCoordinator.state.collectAsState()
-        androidx.compose.runtime.LaunchedEffect(quizTarget) {
-            app.orchard.tv.policy.OverlayQuizRequest.open(quizTarget?.packageName)
+        // underneath and no foreground switch happens.
+        val target = quizTarget
+        androidx.compose.runtime.LaunchedEffect(target) {
+            val requests = app.orchard.tv.policy.OverlayQuizRequest.request
+            if (requests.value == null) {
+                app.orchard.tv.policy.OverlayQuizRequest.open(target?.packageName)
+            }
+            requests.collect { if (it == null) quizMode = false }
         }
-        androidx.compose.runtime.DisposableEffect(Unit) {
-            onDispose { app.orchard.tv.policy.OverlayQuizRequest.close() }
-        }
-        // The request stays open until the overlay finishes; this face keeps the desktop.
-        quizMode = false
         return
     }
     // Replace the sheet instead of drawing over it: the buttons underneath must not keep
@@ -1957,6 +1962,13 @@ private fun PolicyLockScreen(
                     pinMode = true
                 },
             )
+            // The guard panel's 时长余额 row lands here: the same balance sheet Home's
+            // control center opens, over the lock desktop.
+            if (vm.overlay is Overlay.Balance) {
+                app.orchard.tv.ui.policy.BalanceSheet(
+                    onDismiss = { guardPanelOpen = true; vm.overlay = Overlay.None },
+                )
+            }
             // Drawn last, over the still-live desktop: the child wallpaper film, its player and
             // the dock stay composed, so opening and closing the choice never restarts the
             // picture. The scrim only dims what is already there.

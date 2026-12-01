@@ -46,6 +46,13 @@ object RestQuizOverlay {
     @Volatile
     var quizActive = false
 
+    /**
+     * The choice face dismissed the window on purpose: keep the state collector from
+     * re-showing it until a new rest or request arrives.
+     */
+    @Volatile
+    private var suppressed = false
+
     /** Shown right now, in either face. */
     @Volatile
     var showing = false
@@ -108,9 +115,11 @@ object RestQuizOverlay {
                     state.lockReason == LockReason.RESTING &&
                     state.restRemainingSeconds > 0L &&
                     interactive
+                // A new rest or request re-arms the window after an explicit dismiss.
                 if (resting || quizRequest != null) {
+                    suppressed = false
                     show(service)
-                } else {
+                } else if (!suppressed) {
                     hide()
                 }
             }
@@ -161,8 +170,9 @@ object RestQuizOverlay {
             state.restRemainingSeconds > 0L &&
             interactive
         if (resting || OverlayQuizRequest.request.value != null) {
+            suppressed = false
             show(service)
-        } else {
+        } else if (!suppressed) {
             hide()
         }
     }
@@ -187,5 +197,22 @@ object RestQuizOverlay {
         app.orchard.tv.ui.policy.QuizSfx.release()
         host?.hide()
         Log.i(TAG, "overlay hidden")
+    }
+
+    /**
+     * The choice face's explicit dismiss (Back / 返回首页 / a started session): tear the
+     * window down now, regardless of what the live states would show again.
+     */
+    fun hideNow() {
+        suppressed = true
+        hide()
+    }
+
+    /** 返回首页 from the choice face: hide the window, then front the lock desktop. */
+    fun bringLockHome() {
+        hideNow()
+        service?.let { svc ->
+            if (svc is app.orchard.tv.guard.HomeGuardService) svc.goHomeFromOverlay()
+        }
     }
 }
