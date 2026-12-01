@@ -418,7 +418,10 @@ object ParentControlActions {
                     .put("restRemainingSeconds", ui.restRemainingSeconds.coerceAtLeast(0L))
                     // V45: the configuration page labels a parent-started timer as
                     // "out-of-plan" instead of the generic countdown.
-                    .put("outsidePlan", timerActive && ui.activeSessionOutsidePlan),
+                    .put("outsidePlan", timerActive && ui.activeSessionOutsidePlan)
+                    // The unlock route that started this session (QUIZ / DIRECT / …), null
+                    // for the parent timer. The page labels the countdown with it.
+                    .put("route", ui.activeSessionRoute ?: JSONObject.NULL),
             )
             .put("quiz", JSONObject().put("roundActive", quizActive))
             .put("manualStart", manualStart)

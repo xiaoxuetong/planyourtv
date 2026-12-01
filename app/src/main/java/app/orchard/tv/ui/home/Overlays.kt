@@ -100,8 +100,9 @@ fun MenuRow(
     focusRequester: FocusRequester? = null,
     destructive: Boolean = false,
     trailing: String? = null,
+    onKey: ((androidx.compose.ui.input.key.KeyEvent) -> Boolean)? = null,
 ) {
-    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, modifier = modifier.fillMaxWidth()) { state ->
+    Pressable(onClick = onClick, focusRequester = focusRequester, focusedScale = 1.03f, onKey = onKey, modifier = modifier.fillMaxWidth()) { state ->
         val bg by animateColorAsState(
             if (state.focused) Palette.Focus else Color.Transparent, tween(140, easing = Motion.EaseOut), label = "row-bg",
         )

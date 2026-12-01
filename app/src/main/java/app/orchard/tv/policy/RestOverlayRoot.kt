@@ -39,6 +39,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import app.orchard.tv.quiz.QuizChallenge
 import app.orchard.tv.quiz.QuizRecovery
 import app.orchard.tv.quiz.QuizRuntime
+import app.orchard.tv.quiz.QuizLaunchTarget
 import app.orchard.tv.ui.policy.LockButton
 import app.orchard.tv.ui.policy.QuizOverlayRoundHost
 import app.orchard.tv.ui.policy.linearDpadFocus
@@ -57,7 +58,9 @@ import kotlinx.coroutines.withContext
  *    filter (pause playback), nothing here is focusable.
  *  - QUIZ: while a quiz session is running or settling, the full challenge faces
  *    render over the veil, the same composed tree the desktop entry shows.
- *  - CHOICE: the rest just ended — 继续观看 / 答题闯关 / 返回首页, focusable.
+ *  - CHOICE: the budget is spent (the rest just ended, or a short session ran out
+ *    with no rest) — 时间用完 + 继续观看 / 答题闯关 / 退出, focusable. Watching
+ *    needs a parked balance; without one only a quiz round or leaving works.
  *
  * The mode is read from the live states, so one window flips between faces without
  * being rebuilt: a round starting under the rest simply covers the veil.
@@ -143,18 +146,11 @@ private fun OverlayRootBody(
     val resting = policy.mode != PolicyMode.NONE &&
         policy.lockReason == LockReason.RESTING &&
         policy.restRemainingSeconds > 0L
-    // The rest just ended: keep the veil up with the three-button choice instead of
-    // tearing the window down at once. Armed the moment the countdown crosses zero —
-    // the policy flip away from RESTING would otherwise close the overlay in the same
-    // frame.
-    var restJustEnded by remember { mutableStateOf(false) }
-    LaunchedEffect(policy.restRemainingSeconds, policy.lockReason) {
-        if (policy.lockReason == LockReason.RESTING) {
-            if (policy.restRemainingSeconds <= 0L) restJustEnded = true
-        } else if (restJustEnded) {
-            // Keep the choice face: the child has not picked yet.
-        }
-    }
+    // The budget is spent: the rest just ended, or a short session ran out with no
+    // rest. The runtime publishes SESSION_SPENT while the video app stays in front,
+    // so the choice face rides the state — no countdown-crossing race to arm it.
+    val spent = policy.mode != PolicyMode.NONE &&
+        policy.lockReason == LockReason.SESSION_SPENT
     val quizRequest by OverlayQuizRequest.request.collectAsState()
     val sessionState = quizState.sessionState
     val inRound = sessionState == "running" || sessionState == "settling" ||
@@ -178,7 +174,7 @@ private fun OverlayRootBody(
 
     // The guard filter hands keys to the window while the round or choice faces are up
     // (both focusable); the rest face keeps the remote with the app underneath.
-    val choiceFace = restJustEnded && !inRound && quizRequest == null
+    val choiceFace = spent && !inRound && quizRequest == null
     SideEffect {
         RestQuizOverlay.quizActive = inRound || choiceFace
         RestQuizOverlay.onFocusableChanged?.invoke(inRound || choiceFace)
@@ -203,14 +199,7 @@ private fun OverlayRootBody(
             )
         } else if (choiceFace) {
             RestDoneChoiceFace(
-                onStartQuiz = {
-                    restJustEnded = false
-                    OverlayQuizRequest.open(null)
-                },
-                onDismiss = {
-                    restJustEnded = false
-                    RestQuizOverlay.hideNow()
-                },
+                onStartQuiz = { OverlayQuizRequest.open(null) },
             )
         } else if (resting) {
             RestCountdownFace(seconds = policy.restRemainingSeconds)
@@ -219,33 +208,47 @@ private fun OverlayRootBody(
 }
 
 /**
- * The rest is over: three moves. 继续观看 starts a direct session (admission decides; a
- * refusal keeps the face with a reason and the child returns to the lock through Back),
- * 答题闯关 opens the quiz round in this same window, 返回首页 hides the window and
- * fronts the lock desktop.
+ * The budget is spent: three moves. 继续观看 spends the parked quiz balance (a fresh
+ * balance restarts the session; with an empty balance the button is disabled — the child
+ * must earn time first), 答题闯关 opens the quiz round in this same window, 退出 ends
+ * the video app in front and returns the lock desktop to the front. The state collector
+ * keeps this window up while the runtime holds SESSION_SPENT, so no local dismiss flag
+ * is needed.
  */
 @Composable
 private fun RestDoneChoiceFace(
     onStartQuiz: () -> Unit,
-    onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf("") }
+    var balanceSeconds by remember {
+        mutableStateOf(PolicyModeCoordinator.parkedQuizRewardSeconds())
+    }
     val watchFocus = remember { FocusRequester() }
     val quizFocus = remember { FocusRequester() }
-    val homeFocus = remember { FocusRequester() }
+    val exitFocus = remember { FocusRequester() }
+    val hasBalance = balanceSeconds > 0L
     LaunchedEffect(Unit) {
         withFrameNanos { }
         runCatching { watchFocus.requestFocus() }
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         BasicText(
-            text = "休息结束",
+            text = "时间用完了",
             style = TextStyle(
                 color = Color.White,
                 fontSize = 34.sp,
                 fontWeight = FontWeight.Bold,
             ),
+        )
+        Spacer(Modifier.height(12.dp))
+        BasicText(
+            text = if (hasBalance) {
+                "积攒时长 %d 分钟".format(balanceSeconds / 60)
+            } else {
+                "答题可以积攒新的观看时长"
+            },
+            style = TextStyle(color = Color.White.copy(alpha = 0.75f), fontSize = 20.sp),
         )
         Spacer(Modifier.height(24.dp))
         Row {
@@ -254,7 +257,10 @@ private fun RestDoneChoiceFace(
                 onClick = {
                     scope.launch {
                         val result = withContext(Dispatchers.IO) {
-                            PolicyModeCoordinator.startLocalDirectSession()
+                            // Spending resumes the very app under the veil: confirm it as the
+                            // launch target before the session starts, so the gate opens it.
+                            QuizLaunchTarget.confirm(RestQuizOverlay.currentForegroundApp())
+                            PolicyModeCoordinator.spendParkedQuizReward()
                         }
                         when (result) {
                             is SessionStartResult.Started -> {
@@ -262,7 +268,11 @@ private fun RestDoneChoiceFace(
                                 // the video app with the remote.
                                 RestQuizOverlay.hideNow()
                             }
-                            is SessionStartResult.Rejected -> message = "暂时不能继续观看"
+                            is SessionStartResult.Rejected -> {
+                                QuizLaunchTarget.clear()
+                                balanceSeconds = PolicyModeCoordinator.parkedQuizRewardSeconds()
+                                message = "暂时不能继续观看"
+                            }
                             SessionStartResult.Pending -> Unit
                         }
                     }
@@ -270,6 +280,7 @@ private fun RestDoneChoiceFace(
                 width = 180.dp,
                 focusRequester = watchFocus,
                 primary = true,
+                enabled = hasBalance,
                 onKey = linearDpadFocus(next = quizFocus),
             )
             Spacer(Modifier.width(16.dp))
@@ -278,17 +289,18 @@ private fun RestDoneChoiceFace(
                 onClick = onStartQuiz,
                 width = 180.dp,
                 focusRequester = quizFocus,
-                onKey = linearDpadFocus(previous = watchFocus, next = homeFocus),
+                onKey = linearDpadFocus(previous = watchFocus, next = exitFocus),
             )
             Spacer(Modifier.width(16.dp))
             LockButton(
-                label = "返回首页",
+                label = "退出",
                 onClick = {
-                    onDismiss()
-                    RestQuizOverlay.bringLockHome()
+                    // The child chose to leave: close the video app in front and front
+                    // the lock desktop. The spent state clears with the desktop lock.
+                    RestQuizOverlay.exitForegroundApp()
                 },
                 width = 180.dp,
-                focusRequester = homeFocus,
+                focusRequester = exitFocus,
                 onKey = linearDpadFocus(previous = quizFocus),
             )
         }

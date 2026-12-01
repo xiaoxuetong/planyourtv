@@ -1,5 +1,6 @@
 package app.orchard.tv.ui.policy
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +18,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,8 +56,12 @@ fun BalanceSheet(onDismiss: () -> Unit) {
     val plan = state.unlockRoutePlan
 
     val parkedSeconds = PolicyModeCoordinator.parkedQuizRewardSeconds()
+    // What the child can actually watch right now: the parked balance leads; a running
+    // session shows its own remaining seconds; the day quota only counts when there is no
+    // balance to spend (the balance converts to a session on spend).
     val remainingToday = when {
         state.sessionState == SessionState.ACTIVE -> state.remainingSeconds
+        parkedSeconds > 0L -> parkedSeconds
         plan != null -> plan.quotaRemainingSeconds ?: -1L
         else -> -1L
     }
@@ -65,8 +71,10 @@ fun BalanceSheet(onDismiss: () -> Unit) {
 
     val dismissFocus = remember { FocusRequester() }
     androidx.compose.runtime.LaunchedEffect(Unit) {
+        withFrameNanos { }
         runCatching { dismissFocus.requestFocus() }
     }
+    BackHandler(onBack = onDismiss)
 
     Box(
         modifier = Modifier

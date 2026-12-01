@@ -1,6 +1,8 @@
 package app.orchard.tv.policy
 
 import android.accessibilityservice.AccessibilityService
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -115,8 +117,12 @@ object RestQuizOverlay {
                     state.lockReason == LockReason.RESTING &&
                     state.restRemainingSeconds > 0L &&
                     interactive
-                // A new rest or request re-arms the window after an explicit dismiss.
-                if (resting || quizRequest != null) {
+                // The spent choice is not dismissable: without a balance the child must
+                // answer or leave, so only a new rest or request re-arms the window after
+                // its own hideNow().
+                val spent = state.mode != PolicyMode.NONE &&
+                    state.lockReason == LockReason.SESSION_SPENT
+                if (resting || spent || quizRequest != null) {
                     suppressed = false
                     show(service)
                 } else if (!suppressed) {
@@ -169,7 +175,9 @@ object RestQuizOverlay {
             state.lockReason == LockReason.RESTING &&
             state.restRemainingSeconds > 0L &&
             interactive
-        if (resting || OverlayQuizRequest.request.value != null) {
+        val spent = state.mode != PolicyMode.NONE &&
+            state.lockReason == LockReason.SESSION_SPENT
+        if (resting || spent || OverlayQuizRequest.request.value != null) {
             suppressed = false
             show(service)
         } else if (!suppressed) {
@@ -215,4 +223,56 @@ object RestQuizOverlay {
             if (svc is app.orchard.tv.guard.HomeGuardService) svc.goHomeFromOverlay()
         }
     }
+
+    /**
+     * 退出 from the spent-choice face: close the video app in front and front the lock
+     * desktop. On this userdebug firmware the shell can force-stop the package; without
+     * a root shell (or without a foreground package) the guard's bring-home path runs
+     * instead, which still leaves the child on the lock desktop.
+     */
+    fun exitForegroundApp() {
+        val svc = service ?: return
+        val selfPackage = svc.applicationContext.packageName
+        val front = currentForegroundPackage(svc)
+        hideNow()
+        if (front != null && front != selfPackage) {
+            runCatching {
+                val proc = ProcessBuilder("su", "-c", "am force-stop " + front).start()
+                proc.waitFor()
+            }.onFailure {
+                Log.w(TAG, "force-stop failed for " + front, it)
+            }
+        }
+        svc.let { guard ->
+            if (guard is app.orchard.tv.guard.HomeGuardService) guard.goHomeFromOverlay()
+        }
+    }
+
+    /**
+     * The foreground app the child is watching right now (its own package excluded), for the
+     * spend-and-resume path: the watch button must reopen the very app under the veil.
+     */
+    fun currentForegroundApp(): String? = service?.let { svc ->
+        currentForegroundPackage(svc)?.takeIf { it != svc.applicationContext.packageName }
+    }
+
+    /** The last foreground package usage stats saw, or null when nothing was seen. */
+    private fun currentForegroundPackage(context: Context): String? = runCatching {
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+            ?: return null
+        val now = System.currentTimeMillis()
+        val events = usm.queryEvents(now - 5_000L, now)
+        val event = UsageEvents.Event()
+        var last: String? = null
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            @Suppress("DEPRECATION")
+            if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND &&
+                event.packageName != null
+            ) {
+                last = event.packageName
+            }
+        }
+        last
+    }.getOrNull()
 }

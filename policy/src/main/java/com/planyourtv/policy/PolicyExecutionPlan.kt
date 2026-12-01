@@ -31,6 +31,8 @@ data class PolicyExecutionPlan(
      * consumes nor creates quota, rest, route counts or daily totals.
      */
     val outsidePlan: Boolean = false,
+    /** The unlock route that started this plan (QUIZ / DIRECT / …); null for the parent timer. */
+    val route: String? = null,
 ) {
     init {
         require(id.isNotBlank()) { "plan id is blank" }

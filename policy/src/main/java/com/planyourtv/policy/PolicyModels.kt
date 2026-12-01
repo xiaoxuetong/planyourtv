@@ -22,6 +22,8 @@ data class PolicySnapshot(
 enum class LockReason {
     NONE,
     RESTING,
+    /** Session budget spent with no rest pending; overlay offers quiz / exit, no free watching. */
+    SESSION_SPENT,
     /** Manual mode: only a parent action can start entertainment. */
     MANUAL_WAITING,
     TIME_UP,
@@ -127,6 +129,12 @@ data class PolicyUiState(
     val effectiveRemainingSeconds: Long = 0,
     /** The ACTIVE session was started by the parent's out-of-plan manual timer. */
     val activeSessionOutsidePlan: Boolean = false,
+    /**
+     * The unlock route that started the ACTIVE session (QUIZ / DIRECT / …), null for a
+     * session that had no route (the parent timer). The parent web page and the lock HUD
+     * label the countdown with it, so a quiz reward never reads as the parent's timer.
+     */
+    val activeSessionRoute: String? = null,
     val userName: String = "",
     val pinConfigured: Boolean = false,
     val bound: Boolean = false,

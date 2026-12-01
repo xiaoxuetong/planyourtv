@@ -261,6 +261,9 @@
     <string name="policy_unlock_choice_title">Choose how to unlock</string>
     <string name="policy_unlock_choice_for">Unlock %1$s</string>
     <string name="policy_unlock_choice_quiz">Quiz challenge</string>
+    <string name="policy_unlock_choice_balance">Watch with saved time</string>
+    <string name="policy_route_balance_hint">Saved: %1$d min · watch now</string>
+    <string name="policy_route_balance_empty">Nothing saved yet</string>
     <string name="policy_route_max_minutes">Up to %1$d min this time</string>
     <string name="policy_route_less_than_minute">Less than 1 min this time</string>
     <string name="policy_route_no_minutes">No time available this time</string>
@@ -444,11 +447,11 @@
     <string name="policy_parent_web_pair_hint">After pairing, this parent center closes on the TV and editing continues on the phone.</string>
     <string name="cloud_unbound_child_mode_off">Cloud unbinding completed. Child mode is off; turn it on manually on this TV if you still need limits.</string>
 
-    <string name="balance_title">时长余额</string>
-    <string name="balance_subtitle">答题奖励与今日娱乐时间</string>
-    <string name="balance_parked">时长余额（答题已存）</string>
+    <string name="balance_title">积攒时长</string>
+    <string name="balance_subtitle">答题积攒与今日娱乐时间</string>
+    <string name="balance_parked">积攒时长（答题已存）</string>
     <string name="balance_remaining_today">今日还可用</string>
     <string name="balance_quiz_used_today">今日答题已得（次）</string>
     <string name="balance_earnable_now">今日还可获得</string>
-    <string name="cc_time_balance">时长余额</string>
+    <string name="cc_time_balance">积攒时长</string>
 </resources>

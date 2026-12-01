@@ -120,6 +120,8 @@ internal fun PolicyUnlockChoiceOverlay(
     quizFeatureAvailable: Boolean,
     studyMinutes: Int,
     messageRes: Int?,
+    balanceSeconds: Long = 0L,
+    onBalance: (() -> Unit)? = null,
     onQuiz: () -> Unit,
     onStudy: (AppEntry) -> Unit,
     onDirect: () -> Unit,
@@ -128,6 +130,9 @@ internal fun PolicyUnlockChoiceOverlay(
     val quiz = plan.quiz
     val study = plan.studyReward
     val direct = plan.direct
+    // The parked quiz balance is its own route: earned time ready to spend, always above
+    // the round routes so the child sees the watch-now door first.
+    val balanceEnabled = balanceSeconds > 0L && onBalance != null
     // A TV input is not a study target: the route stays visible so the child sees why, but it
     // can never start from here.
     val studyApplicable = target != null
@@ -145,7 +150,9 @@ internal fun PolicyUnlockChoiceOverlay(
     val backFocus = remember { FocusRequester() }
     // Multiple study apps are listed directly in the card. Only the actionable rows take
     // focus, so Up/Down never stops on the grey header or a disabled route.
+    val balanceFocus = remember { FocusRequester() }
     val enabledFocuses = buildList {
+        if (balanceEnabled) add(balanceFocus)
         if (quizEnabled) add(quizFocus)
         if (studyEnabled) {
             if (inlineStudyApps) addAll(studyAppFocuses) else add(studyFocus)
@@ -305,6 +312,27 @@ internal fun PolicyUnlockChoiceOverlay(
                             )
                         }
                         else -> {
+                            if (onBalance != null) {
+                                UnlockChoiceRow(
+                                    title = stringResource(R.string.policy_unlock_choice_balance),
+                                    hint = hint(
+                                        if (!balanceEnabled) {
+                                            stringResource(R.string.policy_route_balance_empty)
+                                        } else {
+                                            null
+                                        },
+                                        stringResource(
+                                            R.string.policy_route_balance_hint,
+                                            (balanceSeconds / 60L).toInt(),
+                                        ),
+                                    ),
+                                    meta = null,
+                                    enabled = balanceEnabled,
+                                    focusRequester = balanceFocus,
+                                    onKey = focusKeys(balanceFocus),
+                                    onClick = onBalance,
+                                )
+                            }
                             if (quiz.visible) {
                                 UnlockChoiceRow(
                                     title = stringResource(R.string.policy_unlock_choice_quiz),

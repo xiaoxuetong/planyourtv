@@ -448,6 +448,9 @@ private fun MainPage(
         else -> stringResource(R.string.cc_status_summary_unknown)
     }
     var confirmExitTimer by remember { mutableStateOf(false) }
+    // The restricted panel's three rows share one explicit D-pad chain (see MainPage).
+    val balanceFocus = remember { FocusRequester() }
+    val unlockFocus = remember { FocusRequester() }
     // The laser level belongs to the laser sets only (HisenseLaserPanel); every other TV keeps
     // the brightness row it had.
     val laser = remember { HisenseLaserPanel.usable(context) }
@@ -605,8 +608,30 @@ private fun MainPage(
                     stringResource(R.string.policy_exit_timer),
                     focusRequester = menuFallback,
                     onClick = { confirmExitTimer = true },
+                    onKey = linearDpadFocus(next = balanceFocus),
                 )
             }
+            // The child's saved time (parked quiz reward, today's budget) belongs to the
+            // restricted panel too — it was the one row a session-active menu lacked, and
+            // the quiz reward is exactly what it shows. The explicit Down chain keeps the
+            // row reachable whatever the two-dimensional focus search would pick.
+            MenuRow(
+                Glyph.Check,
+                stringResource(R.string.cc_time_balance),
+                focusRequester = if (ruleSessionActive || restriction == ChildRestriction.STUDY) balanceFocus else menuFallback,
+                onClick = { vm.overlay = Overlay.Balance },
+                trailing = "›",
+                onKey = if (ruleSessionActive) linearDpadFocus(next = unlockFocus) else null,
+            )
+            // A parent passing the TV during a session needs the same temporary-unlock door
+            // the lock screen offers; the PIN sheet is the confirmation, so the child cannot
+            // reach the parent surface through it.
+            MenuRow(
+                Glyph.Kids,
+                stringResource(R.string.policy_exit_child_mode),
+                focusRequester = null,
+                onClick = { vm.whenUnlocked { vm.overlay = Overlay.None } },
+            )
             // A parent passing the timer panel can scan into the parent center without first
             // opening the quiz gate. Study mode keeps its own panel: this is the timer surface.
             // The static code takes no focus; the warm copy renders its fixed placeholder only.
@@ -637,16 +662,6 @@ private fun MainPage(
                 onClick = { PolicyProduct.openParentSettings() },
                 trailing = "›",
             )
-            // The child's time balance (parked quiz reward, today's budget), right under
-            // the parent center: it reads the same V44 route plan the lock screen does.
-            if (childRestricted) {
-                MenuRow(
-                    Glyph.Check,
-                    stringResource(R.string.cc_time_balance),
-                    onClick = { vm.overlay = Overlay.Balance },
-                    trailing = "›",
-                )
-            }
             // The notice appears only once, on a fresh install; this row is where the state stays
             // visible to a parent afterwards. It is hidden in child and study modes with the rest
             // of the parent-facing rows above.

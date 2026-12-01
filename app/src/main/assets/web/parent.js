@@ -3463,6 +3463,7 @@
       controlStatusTimer: "计时中 · 剩余 {time}",
       controlStatusManualTimer: "计划外计时中 · 剩余 {minutes} 分钟",
       controlStatusInPlanTimer: "电视使用中 · 计划内计时",
+      controlStatusQuizTimer: "答题奖励 · 剩余 {time}",
       controlStatusRest: "休息中 · 剩余 {time}",
       controlStatusPending: "等待孩子确认家长授权",
       controlStatusOverride: "已临时退出 · 剩余 {time}",
@@ -3579,6 +3580,7 @@
       controlStatusTimer: "Timing · {time} left",
       controlStatusManualTimer: "Out-of-plan timer · {minutes} min left",
       controlStatusInPlanTimer: "TV in use · planned timer",
+      controlStatusQuizTimer: "Quiz reward · {time} left",
       controlStatusRest: "Resting · {time} left",
       controlStatusPending: "Waiting for the child to confirm the parent grant",
       controlStatusOverride: "Temporarily unlocked · {time} left",
@@ -3695,6 +3697,7 @@
       controlStatusTimer: "Таймер · осталось {time}",
       controlStatusManualTimer: "Таймер вне плана · осталось {minutes} мин",
       controlStatusInPlanTimer: "Телевизор используется · плановый таймер",
+      controlStatusQuizTimer: "Награда за викторину · осталось {time}",
       controlStatusRest: "Перерыв · осталось {time}",
       controlStatusPending: "Ожидание подтверждения ребёнком родительского доступа",
       controlStatusOverride: "Временно разблокирован · осталось {time}",
@@ -3811,6 +3814,7 @@
       controlStatusTimer: "Таймер · залишилося {time}",
       controlStatusManualTimer: "Таймер поза планом · залишилося {minutes} хв",
       controlStatusInPlanTimer: "Телевізор використовується · плановий таймер",
+      controlStatusQuizTimer: "Нагорода за вікторину · залишилося {time}",
       controlStatusRest: "Перерва · залишилося {time}",
       controlStatusPending: "Очікування підтвердження дитиною батьківського доступу",
       controlStatusOverride: "Тимчасово розблоковано · залишилося {time}",
@@ -3927,6 +3931,7 @@
       controlStatusTimer: "Таймер · {time} қалды",
       controlStatusManualTimer: "Жоспардан тыс таймер · {minutes} мин қалды",
       controlStatusInPlanTimer: "Теледидар қолданылуда · жоспарлы таймер",
+      controlStatusQuizTimer: "Викторина сыйы · {time} қалды",
       controlStatusRest: "Демалыс · {time} қалды",
       controlStatusPending: "Баланың ата-ана рұқсатын растауын күту",
       controlStatusOverride: "Уақытша ашылған · {time} қалды",
@@ -11993,6 +11998,9 @@
         if (timer.outsidePlan) {
           const minutes = Math.max(1, Math.ceil((Number(timer.remainingSeconds) || 0) / 60));
           return t("controlStatusManualTimer", { minutes: minutes });
+        }
+        if (timer.route === "QUIZ") {
+          return t("controlStatusQuizTimer", { time: fmtSeconds(timer.remainingSeconds) });
         }
         return t("controlStatusInPlanTimer");
       }

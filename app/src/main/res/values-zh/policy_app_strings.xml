@@ -261,6 +261,9 @@
     <string name="policy_unlock_choice_title">选择解锁方式</string>
     <string name="policy_unlock_choice_for">为 %1$s 解锁</string>
     <string name="policy_unlock_choice_quiz">答题闯关</string>
+    <string name="policy_unlock_choice_balance">用积攒时长观看</string>
+    <string name="policy_route_balance_hint">积攒 %1$d 分钟 · 立即观看</string>
+    <string name="policy_route_balance_empty">还没有积攒</string>
     <string name="policy_route_max_minutes">本次最多 %1$d 分钟</string>
     <string name="policy_route_less_than_minute">本次不足 1 分钟</string>
     <string name="policy_route_no_minutes">本次没有可用时间</string>
@@ -444,11 +447,11 @@
     <string name="policy_parent_web_pair_hint">配对成功后，电视上的家长中心会关闭，改由手机继续编辑。</string>
     <string name="cloud_unbound_child_mode_off">云端已解绑，儿童模式已关闭。如需继续限制，请在电视上手动开启儿童模式。</string>
 
-    <string name="balance_title">时长余额</string>
-    <string name="balance_subtitle">答题奖励与今日娱乐时间</string>
-    <string name="balance_parked">时长余额（答题已存）</string>
+    <string name="balance_title">积攒时长</string>
+    <string name="balance_subtitle">答题积攒与今日娱乐时间</string>
+    <string name="balance_parked">积攒时长（答题已存）</string>
     <string name="balance_remaining_today">今日还可用</string>
     <string name="balance_quiz_used_today">今日答题已得（次）</string>
     <string name="balance_earnable_now">今日还可获得</string>
-    <string name="cc_time_balance">时长余额</string>
+    <string name="cc_time_balance">积攒时长</string>
 </resources>

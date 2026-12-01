@@ -493,7 +493,23 @@ object LocalPolicyRuntime {
     ) {
         if (settledSessions.containsKey(saved.sessionId)) return
         val consumed = (saved.totalSeconds - saved.remainingSeconds).coerceAtLeast(0L)
-        if (consumed <= 0L) return
+        // A crash/restart cut the session short: the unspent budget returns to the balance
+        // before the recovery settlement drops the snapshot.
+        saved.remainingSeconds.takeIf { it > 0L }?.let { refund ->
+            pendingQuizRewardSeconds = (pendingQuizRewardSeconds + refund)
+                .coerceAtMost(rules?.normalized()?.takeIf { it.isUsable }?.effectiveSessionCapMinutes?.times(60L)
+                ?: Long.MAX_VALUE)
+            PolicyFlowTrace.event(
+                "quiz.reward.refund",
+                "at" to "recover",
+                "refund" to refund,
+                "total" to pendingQuizRewardSeconds,
+            )
+        }
+        if (consumed <= 0L) {
+            if (saved.remainingSeconds > 0L) checkpointRuntime(durable = true, forceSync = true)
+            return
+        }
         if (saved.outsidePlan) {
             // The parent timer never touches the ledger or rest, including when it ended while
             // the process was dead. There is nothing to enqueue either.
@@ -1268,6 +1284,13 @@ object LocalPolicyRuntime {
     fun onForegroundChanged(pkg: String) {
         if (!initialized || pkg.isBlank()) return
         foregroundPackage = pkg
+        if (guardStatus == GuardStatus.ENFORCING && session == null && !studyMode &&
+            lockReason == LockReason.SESSION_SPENT
+        ) {
+            // The child left the video app (or opened another one): re-evaluate, so
+            // the spent card gives way to the desktop lock or to a new decision.
+            evaluateNow()
+        }
         val configured = rules?.normalized()
         val unlimited = pkg in configured?.effectiveUnlimitedPackages.orEmpty()
         if (unlimited) {
@@ -2388,6 +2411,9 @@ object LocalPolicyRuntime {
             "total" to pendingQuizRewardSeconds,
         )
         checkpointRuntime(durable = true, forceSync = true)
+        // The lock screen and the balance sheet read the parked value from the published
+        // projection; without a publish the new balance would appear only on the next tick.
+        publish()
         return true
     }
 
@@ -2997,7 +3023,12 @@ object LocalPolicyRuntime {
             configured = configured,
             scope = scope,
             budgetSeconds = budgetSeconds,
-            restAfterSeconds = if (outsidePlan) 0L else {
+            // A full single-session run earns its rest. A partial session (a short quiz
+            // reward, a quota-capped start) does not: the child gets the spent-choice face
+            // instead of a rest countdown, and keeps earning through the quiz.
+            restAfterSeconds = if (outsidePlan || budgetSeconds < configured.effectiveDirectMinutes * 60L) {
+                0L
+            } else {
                 configured.restFor(now.dayOfWeek.value) * 60L
             },
             nowMs = nowMs,
@@ -3382,23 +3413,91 @@ object LocalPolicyRuntime {
             publish()
             return
         }
+        if (childMaySitInVideoApp() && lockSpentChoiceApplies()) {
+            // The child never left the video app: keep the floating card on the spent-choice
+            // face instead of pulling the desktop over it.
+            enterSessionSpent()
+            publish()
+            return
+        }
         lockManualWaiting(configured)
         publish()
     }
 
-    /** Rest completed with the screen on: re-evaluate the manual waiting state. */
+    /**
+     * Rest completed with the screen on. The child is still inside the video app under the
+     * floating card, so the card must keep showing something: with a parked reward a session
+     * starts right here; without one the spent-choice face (quiz / exit) takes over. Only an
+     * unusable plan falls back to the desktop lock.
+     */
     private fun enterRestCompletedState() {
-        // The window may have closed or the daily quota may have run out while the child was
-        // resting, so the lock state must be recomputed rather than blindly kept.
-        evaluateNow()
+        if (pendingQuizRewardSeconds > 0L) {
+            val result = spendParkedQuizReward()
+            PolicyFlowTrace.event(
+                "quiz.reward.autospent",
+                "at" to "rest-end",
+                "result" to result.javaClass.simpleName,
+            )
+            if (result is SessionStartResult.Started) return
+        }
+        if (lockSpentChoiceApplies()) {
+            enterSessionSpent()
+        } else {
+            // The window may have closed or the daily quota may have run out while the child
+            // was resting, so the lock state must be recomputed rather than blindly kept.
+            evaluateNow()
+        }
     }
 
     private fun lockManualWaiting(configured: LocalRules) {
         val now = LocalDateTime.now()
         val nowMs = System.currentTimeMillis()
         restRemainingSeconds = LocalRestPolicy.remainingSeconds(breakUntil, nowMs)
-        lockReason = if (restRemainingSeconds > 0) LockReason.RESTING else LockReason.MANUAL_WAITING
+        lockReason = if (restRemainingSeconds > 0) {
+            LockReason.RESTING
+        } else if (childMaySitInVideoApp() && lockSpentChoiceApplies()) {
+            LockReason.SESSION_SPENT
+        } else {
+            LockReason.MANUAL_WAITING
+        }
         nextWindowLabel = nextWindowLabelFor(configured, now)
+    }
+
+    /**
+     * True when the screen may still have the child's video app in front: a session just
+     * ended or a rest just ran out while the app stayed foregrounded. The desktop lock
+     * stays away; the floating card owns the screen.
+     */
+    private fun childMaySitInVideoApp(): Boolean = foregroundInTimedApp()
+
+    /** True when a timed entertainment package is the foreground app right now. */
+    private fun foregroundInTimedApp(): Boolean {
+        val configured = rules?.normalized()?.takeIf { it.isUsable } ?: return false
+        val front = foregroundPackage ?: return false
+        return front in configured.timedPackages()
+    }
+
+    /**
+     * True when the spent-choice face (quiz / exit, no free watching without a balance) is
+     * the right lock surface: rules usable, the quiz route open, the window and the daily
+     * quota still allowing the child to earn.
+     */
+    private fun lockSpentChoiceApplies(): Boolean {
+        val configured = rules?.normalized()?.takeIf { it.isUsable } ?: return false
+        if (!configured.quizRouteActive) return false
+        val now = LocalDateTime.now()
+        if (currentWindow(configured, now) == null) return false
+        val limit = configured.dailyLimitFor(now.dayOfWeek.value)
+        if (limit != null && usedSeconds >= limit * 60L) return false
+        return true
+    }
+
+    /** Publish the spent-choice lock state; the floating card shows the three options. */
+    private fun enterSessionSpent() {
+        lockReason = LockReason.SESSION_SPENT
+        restRemainingSeconds = 0
+        nextWindowLabel = ""
+        PolicyFlowTrace.event("session.spent.choice")
     }
 
     private fun startPlan(
@@ -3438,6 +3537,7 @@ object LocalPolicyRuntime {
             templateVersion = templateVersion,
             sessionId = sessionId,
             outsidePlan = outsidePlan,
+            route = route?.name,
         )
         session = LocalActiveSession(
             plan = plan,
@@ -3632,7 +3732,11 @@ object LocalPolicyRuntime {
 
     /** The normal lock state after a segment with no active rest. */
     private fun enterPostSessionWaiting() {
-        lockReason = LockReason.MANUAL_WAITING
+        if (childMaySitInVideoApp() && lockSpentChoiceApplies()) {
+            enterSessionSpent()
+        } else {
+            lockReason = LockReason.MANUAL_WAITING
+        }
     }
 
     @Synchronized
@@ -3647,6 +3751,9 @@ object LocalPolicyRuntime {
     ) {
         val current = session ?: return
         val consumed = (current.totalSeconds - current.remainingSeconds).coerceAtLeast(0L)
+        // Unspent budget goes back to the balance, unless a deliberate end (parent stop,
+        // mode switch) must not credit it.
+        val refundSeconds = (current.remainingSeconds).coerceAtLeast(0L)
         val endedAt = endedAtEpochMs ?: System.currentTimeMillis()
         val reportedEnd = reasonOverride ?: when {
             parentStop -> PolicyEndReason.PARENT_STOP
@@ -3695,6 +3802,21 @@ object LocalPolicyRuntime {
         if (!outsidePlan) {
             lastSessionEndedAt = if (restUntil > 0L) endedAt else 0L
             breakUntil = restUntil
+        }
+        // The unspent budget returns to the balance: a restart, a crash, a rest that cuts
+        // the session short must never lose the seconds the child earned but did not watch.
+        // Deliberate ends (parent stop, mode switch, window close) do not credit.
+        if (refundSeconds > 0L && !outsidePlan && !parentStop && !endBySwitch &&
+            reportedEnd != PolicyEndReason.WINDOW_END
+        ) {
+            pendingQuizRewardSeconds = (pendingQuizRewardSeconds + refundSeconds)
+                .coerceAtMost(rules?.normalized()?.takeIf { it.isUsable }?.effectiveSessionCapMinutes?.times(60L)
+                ?: Long.MAX_VALUE)
+            PolicyFlowTrace.event(
+                "quiz.reward.refund",
+                "refund" to refundSeconds,
+                "total" to pendingQuizRewardSeconds,
+            )
         }
         session = null
         sessionOrigin = null
@@ -3774,6 +3896,10 @@ object LocalPolicyRuntime {
                     // crash, and the child must not listen through the countdown).
                     pauseMediaForRest()
                 } else {
+                    // No rest for a short budget or a spent quota: the child keeps the video
+                    // app in front, so the floating card's spent-choice face takes over
+                    // (quiz for more time / exit). The desktop lock only when no video is in
+                    // front or the plan cannot answer with a route.
                     enterPostSessionWaiting()
                 }
             }
@@ -4230,6 +4356,7 @@ object LocalPolicyRuntime {
             remainingSeconds = current?.remainingSeconds ?: pending?.durationSeconds ?: 0L,
             effectiveRemainingSeconds = effectiveRemaining,
             activeSessionOutsidePlan = current?.plan?.outsidePlan == true,
+            activeSessionRoute = current?.plan?.route,
             userName = pending?.userName.orEmpty(),
             userIconUrl = pending?.userIconUrl.orEmpty(),
             pinConfigured = LocalPolicyStore.pinConfigured,

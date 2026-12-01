@@ -1247,7 +1247,10 @@ private fun PolicyLockScreen(
                 openUnlockChoice(app, "unlock.choice.app")
                 return
             }
-            val sole = visible.singleOrNull()
+            // A parked balance adds the watch-now route to the card, so a sole visible route
+            // must not swallow the tap: the child chooses between spending and earning.
+            val hasBalance = PolicyModeCoordinator.parkedQuizRewardSeconds() > 0L
+            val sole = visible.singleOrNull()?.takeUnless { hasBalance }
             if (sole != null && sole.available) {
                 when (sole.route) {
                     UnlockRoute.QUIZ -> if (quizFeatureVisible) {
@@ -1989,6 +1992,33 @@ private fun PolicyLockScreen(
                     quizFeatureAvailable = quizFeatureVisible,
                     studyMinutes = state.studyEarnStudyMinutes,
                     messageRes = unlockChoiceMessage,
+                    // The parked quiz balance rides the choice card: the first row spends
+                    // it and starts the session without another round.
+                    balanceSeconds = PolicyModeCoordinator.parkedQuizRewardSeconds(),
+                    onBalance = {
+                        val target = choiceTarget
+                        // Confirm the launch target BEFORE the session starts: the gate waits
+                        // for ACTIVE and then opens the target once.
+                        if (target == null) QuizLaunchTarget.armInputs()
+                        else QuizLaunchTarget.confirm(target.packageName)
+                        scope.launch {
+                            val result = withContext(Dispatchers.Default) {
+                                PolicyModeCoordinator.spendParkedQuizReward()
+                            }
+                            when (result) {
+                                SessionStartResult.Started -> {
+                                    unlockChoiceMode = false
+                                    unlockChoiceTarget = null
+                                    unlockChoiceMessage = null
+                                }
+                                is SessionStartResult.Rejected -> {
+                                    QuizLaunchTarget.clear()
+                                    unlockChoiceMessage = rejectMessage(result.reason)
+                                }
+                                SessionStartResult.Pending -> Unit
+                            }
+                        }
+                    },
                     onQuiz = {
                         unlockChoiceMode = false
                         unlockChoiceTarget = null
@@ -2408,11 +2438,16 @@ private fun PolicyLockScreen(
                                         ),
                                         onClick = {
                                             actionMessage = null
+                                            // The launch rides on the last entertainment tile
+                                            // the child chose: spending here must open that app
+                                            // once the session is ACTIVE, not sit on the desktop.
+                                            QuizLaunchTarget.confirm(quizTarget?.packageName)
                                             scope.launch {
                                                 val result = withContext(Dispatchers.Default) {
                                                     PolicyModeCoordinator.spendParkedQuizReward()
                                                 }
                                                 if (result is SessionStartResult.Rejected) {
+                                                    QuizLaunchTarget.clear()
                                                     actionMessage = rejectMessage(result.reason)
                                                 }
                                             }

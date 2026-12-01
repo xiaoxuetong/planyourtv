@@ -139,7 +139,10 @@ object QuizChallenge {
             (policy.lockReason == LockReason.MANUAL_WAITING ||
                 // The floating rest card offers a round while the rest runs; a round
                 // finished there parks its reward until the rest is over (see review).
-                policy.lockReason == LockReason.RESTING || redeemManual ||
+                policy.lockReason == LockReason.RESTING ||
+                // The spent-choice face (budget exhausted, video app still in front)
+                // opens a round here too: earning is its way back to watching.
+                policy.lockReason == LockReason.SESSION_SPENT || redeemManual ||
                 manualPending) &&
             policy.sessionState != SessionState.ACTIVE
         PolicyFlowTrace.event(
@@ -932,12 +935,12 @@ object QuizChallenge {
             // publishing STARTING would make it try to resume concurrently.
         }
 
-        // A round finished while the rest is still running parks its earned seconds: the
-        // floating rest card answered without pulling the app off the screen, and the rest
-        // itself must run out on its own clock. LocalPolicyRuntime starts the session when
-        // the rest ends, from the lock screen's "use reward" button.
-        val policy = PolicyModeCoordinator.state.value
-        if (policy.lockReason == LockReason.RESTING) {
+        // Every local settlement parks the earned seconds into the child's balance first:
+        // watching always spends from that balance (rest overlay watch button, rest-end
+        // autospend, lock-screen use-reward button), so the balance is the one place time
+        // lives between rounds. The rest overlay's round answered without pulling the app
+        // off the screen; the rest itself runs out on its own clock.
+        if (!isCloudSession(session)) {
             val parked = PolicyModeCoordinator.parkQuizReward(earnedSeconds.toLong())
             if (parked) {
                 QuizSessionStore.clearSession()
