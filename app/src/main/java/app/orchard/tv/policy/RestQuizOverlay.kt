@@ -226,9 +226,10 @@ object RestQuizOverlay {
 
     /**
      * 退出 from the spent-choice face: close the video app in front and front the lock
-     * desktop. On this userdebug firmware the shell can force-stop the package; without
-     * a root shell (or without a foreground package) the guard's bring-home path runs
-     * instead, which still leaves the child on the lock desktop.
+     * desktop. The privileged ActivityManager.forceStopPackage (this build is a priv-app
+     * with FORCE_STOP_PACKAGES on firmware that whitelists it) kills the app outright;
+     * everywhere else the guard's bring-home path runs instead, which still leaves the
+     * child on the lock desktop.
      */
     fun exitForegroundApp() {
         val svc = service ?: return
@@ -236,16 +237,33 @@ object RestQuizOverlay {
         val front = currentForegroundPackage(svc)
         hideNow()
         if (front != null && front != selfPackage) {
-            runCatching {
-                val proc = ProcessBuilder("su", "-c", "am force-stop " + front).start()
-                proc.waitFor()
-            }.onFailure {
-                Log.w(TAG, "force-stop failed for " + front, it)
-            }
+            val stopped = runCatching { forceStopPackage(front) }.getOrDefault(false)
+            if (!stopped) Log.w(TAG, "force-stop unavailable for " + front)
         }
         svc.let { guard ->
             if (guard is app.orchard.tv.guard.HomeGuardService) guard.goHomeFromOverlay()
         }
+    }
+
+    /**
+     * ActivityManager.forceStopPackage by reflection: the method is @hide and the
+     * permission is signature|privileged, so this only works where the whitelist
+     * grants it (the mt5862 projector). A plain startActivity-home would leave the
+     * video app running behind the lock desktop; su does not exist on that firmware.
+     */
+    private fun forceStopPackage(packageName: String): Boolean {
+        val am = service?.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            ?: return false
+        val method = android.app.ActivityManager::class.java.methods.firstOrNull {
+            it.name == "forceStopPackage"
+        } ?: return false
+        method.isAccessible = true
+        return runCatching {
+            method.invoke(am, packageName) as? Boolean ?: true
+            true
+        }.onFailure {
+            Log.w(TAG, "forceStopPackage failed for " + packageName, it)
+        }.getOrDefault(false)
     }
 
     /**

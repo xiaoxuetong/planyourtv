@@ -3,6 +3,7 @@ package app.orchard.tv.policy
 import android.content.Context
 import app.orchard.tv.policy.media.PolicyVideoLibrary
 import app.orchard.tv.policy.web.ParentWebCenter
+import com.planyourtv.policy.quiz.QuizCurriculum
 import app.orchard.tv.quiz.QuizOwnershipMigration
 import app.orchard.tv.quiz.QuizQuestionCache
 import app.orchard.tv.quiz.QuizRecovery
@@ -109,20 +110,36 @@ object PolicyProduct {
         // enough that parsing it on the main thread would delay Home, so import
         // once in the background; the quiz entry refreshes when it finishes.
         val appContext = context.applicationContext
+        // Warm the unit catalogue and curriculum now, on a thread that yields
+        // before the first frame. Both parse large bundled JSON behind a lazy;
+        // the lock screen's quiz entry reads them inside the first composition,
+        // and a cold start here once blocked that composition behind the seed
+        // import's cache lock long enough to ANR (Input dispatching timed out).
+        // Letting this parse finish first keeps the first frame off the lock.
+        Thread({
+            runCatching { QuizUnitCatalog.current() }
+            runCatching { QuizCurriculum.current() }
+        }, "catalog-warmup").apply {
+            isDaemon = true
+            priority = Thread.MAX_PRIORITY - 1
+            start()
+        }
         Thread({
             // Drop one-time legacy role values and stale media downloads. Role reads also
             // migrate on demand, so this thread never races the lock screen.
             runCatching { PolicyVideoLibrary.install(appContext) }
                 .onFailure { error -> TvLog.w("PolicyProduct", "video library setup failed", error) }
-            // The unit catalogue is display/prompt data only, but its JSON is
-            // large enough that parsing it on the first scope card would be
-            // visible. Warm it on this disposable thread.
-            QuizUnitCatalog.current()
+            // The seed import holds QuizQuestionCache's lock in one long SQLite
+            // transaction. QuizRuntime.refresh (lock screen entry, coordinator
+            // collectors) shares that lock, so the first frame must not race it:
+            // wait for the catalogue warm-up above, then yield to give any
+            // pending main-thread work a window before the transaction starts.
             runCatching { QuizSeedBank.install(appContext) }
                 .onSuccess { added -> if (added > 0) QuizRuntime.refresh() }
                 .onFailure { error -> TvLog.w("PolicyProduct", "quiz seed import failed", error) }
         }, "quiz-seed-import").apply {
             isDaemon = true
+            priority = Thread.MIN_PRIORITY
             start()
         }
     }

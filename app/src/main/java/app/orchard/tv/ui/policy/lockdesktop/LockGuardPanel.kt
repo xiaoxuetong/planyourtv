@@ -186,7 +186,7 @@ fun LockGuardPanel(
                                 down = when {
                                     showsVolume -> volumeFocus
                                     hasBrightness -> brightnessFocus
-                                    else -> exitFocus
+                                    else -> balanceFocus
                                 }
                                 left = inputsFocus
                                 right = inputsFocus
@@ -205,7 +205,7 @@ fun LockGuardPanel(
                         focusRequester = volumeFocus,
                         modifier = Modifier.focusProperties {
                             up = if (showInputs) inputsFocus else volumeFocus
-                            down = if (hasBrightness) brightnessFocus else exitFocus
+                            down = if (hasBrightness) brightnessFocus else balanceFocus
                         },
                     )
                     Spacer(Modifier.height(6.dp))
@@ -221,7 +221,7 @@ fun LockGuardPanel(
                                 showInputs -> inputsFocus
                                 else -> brightnessFocus
                             }
-                            down = exitFocus
+                            down = balanceFocus
                         },
                     )
                     Spacer(Modifier.height(6.dp))
@@ -244,7 +244,7 @@ fun LockGuardPanel(
                             hasBrightness -> brightnessFocus
                             showsVolume -> volumeFocus
                             showInputs -> inputsFocus
-                            else -> balanceFocus
+                            else -> brightnessFocus
                         }
                         down = exitFocus
                         left = exitFocus
