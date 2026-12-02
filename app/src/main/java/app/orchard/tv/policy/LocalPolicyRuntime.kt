@@ -3767,10 +3767,13 @@ object LocalPolicyRuntime {
         // A rest belongs to the mode that earned it. computeRest decides from the same rules
         // the old post-settlement branch used, but the cursor now rides in the settlement
         // snapshot, so a process death cannot separate the end from its rest.
+        // The child's own 退出 (USER_EXIT, timer or floating card) and a parent stop are
+        // deliberate ends: the budget refunds and no rest follows. Only a naturally run-down
+        // session carries the eye-break rest.
         val restApplies = !outsidePlan && !endBySwitch && when {
-            parentStop -> !suppressRest
-            reportedEnd == PolicyEndReason.USER_EXIT -> true
-            reportedEnd == PolicyEndReason.SCREEN_OFF_TIMEOUT -> true
+            parentStop -> false
+            reportedEnd == PolicyEndReason.USER_EXIT -> false
+            reportedEnd == PolicyEndReason.SCREEN_OFF_TIMEOUT -> false
             reportedEnd == PolicyEndReason.WINDOW_END -> false
             endReason == LocalSessionEnd.SESSION_LIMIT -> true
             else -> false

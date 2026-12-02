@@ -225,79 +225,18 @@ object RestQuizOverlay {
     }
 
     /**
-     * 退出 from the spent-choice face: close the video app in front and front the lock
-     * desktop. The privileged ActivityManager.forceStopPackage (this build is a priv-app
-     * with FORCE_STOP_PACKAGES on firmware that whitelists it) kills the app outright;
-     * everywhere else the guard's bring-home path runs instead, which still leaves the
-     * child on the lock desktop.
+     * 退出 from the spent-choice face: just go home. The desktop in front ends the
+     * spent-choice state through the runtime's own foreground evaluation (the video app
+     * no longer sits under the card), no force-stop needed — the unspent budget was
+     * already refunded when the session ended, so nothing is lost by leaving the app
+     * alive in the background.
      */
     fun exitForegroundApp() {
         val svc = service ?: return
-        val selfPackage = svc.applicationContext.packageName
-        val front = currentForegroundPackage(svc)
         hideNow()
-        if (front != null && front != selfPackage) {
-            val stopped = runCatching { forceStopPackage(front) }.getOrDefault(false)
-            if (!stopped) Log.w(TAG, "force-stop unavailable for " + front)
-        }
         svc.let { guard ->
             if (guard is app.orchard.tv.guard.HomeGuardService) guard.goHomeFromOverlay()
         }
-    }
-
-    /**
-     * Kill the video app in front, by whichever privileged path this firmware grants:
-     * the @hide ActivityManager.forceStopPackage (FORCE_STOP_PACKAGES, whitelist
-     * permitting) first, then the freeze-kill through CHANGE_COMPONENT_ENABLED_STATE
-     * — the same privilege that freezes the firmware's settings package, so it is
-     * proven on the mt5862 projector. Disabling a package kills its processes;
-     * restoring DEFAULT right after leaves it enabled but dead. Neither is available
-     * on a normal install (SecurityException) and the caller falls back to the
-     * guard's bring-home, which still fronts the lock desktop.
-     */
-    private fun forceStopPackage(packageName: String): Boolean {
-        val svc = service ?: return false
-        val pm = svc.applicationContext.packageManager
-        // Already frozen (e.g. the mode's settings guard): re-enabling would undo
-        // that freeze, so leave the kill to the bring-home path below.
-        val current = runCatching { pm.getApplicationEnabledSetting(packageName) }
-            .getOrDefault(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-        if (current == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
-            current == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
-        ) {
-            Log.w(TAG, "not killing frozen package " + packageName)
-            return false
-        }
-        val am = svc.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-        if (am != null) {
-            val method = android.app.ActivityManager::class.java.methods.firstOrNull {
-                it.name == "forceStopPackage"
-            }
-            if (method != null) {
-                method.isAccessible = true
-                val privileged = runCatching {
-                    method.invoke(am, packageName)
-                    true
-                }.onFailure {
-                    Log.i(TAG, "privileged force-stop unavailable (" + it.message + ")")
-                }.getOrDefault(false)
-                if (privileged) return true
-            }
-        }
-        return runCatching {
-            pm.setApplicationEnabledSetting(
-                packageName, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, 0,
-            )
-            // Give the package manager a beat to kill the process before restoring.
-            Thread.sleep(250)
-            pm.setApplicationEnabledSetting(
-                packageName, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, 0,
-            )
-            Log.i(TAG, "freeze-killed " + packageName)
-            true
-        }.onFailure {
-            Log.w(TAG, "freeze-kill failed for " + packageName, it)
-        }.getOrDefault(false)
     }
 
     /**
