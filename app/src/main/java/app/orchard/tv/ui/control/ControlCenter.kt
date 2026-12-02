@@ -305,6 +305,17 @@ private fun rememberParentOverrideActive(): Boolean {
  * True only for a live rule session (AUTO or MANUAL). The old cloud redemption session has a
  * different settlement path and keeps its existing parent controls.
  */
+/** "45 分钟" / "1 小时 15 分钟"; a sub-minute balance reads "0 分钟". */
+private fun formatMinutesShort(seconds: Long): String {
+    val safe = seconds.coerceAtLeast(0)
+    val hours = safe / 3600
+    val minutes = (safe % 3600) / 60
+    return when {
+        hours > 0 && minutes > 0 -> "$hours 小时 $minutes 分钟"
+        hours > 0 -> "$hours 小时"
+        else -> "$minutes 分钟"
+    }
+}
 @Composable
 private fun rememberRuleSessionActive(): Boolean {
     fun isRuleSession(state: PolicyUiState): Boolean =
@@ -615,12 +626,17 @@ private fun MainPage(
             // restricted panel too — it was the one row a session-active menu lacked, and
             // the quiz reward is exactly what it shows. The explicit Down chain keeps the
             // row reachable whatever the two-dimensional focus search would pick.
+            // The parked seconds ride the row so the child sees the account without
+            // opening the sheet, in every state (session, rest, study).
+            val balanceTrailing = formatMinutesShort(
+                PolicyModeCoordinator.parkedQuizRewardSeconds(),
+            )
             MenuRow(
                 Glyph.Check,
                 stringResource(R.string.cc_time_balance),
                 focusRequester = if (ruleSessionActive || restriction == ChildRestriction.STUDY) balanceFocus else menuFallback,
                 onClick = { vm.overlay = Overlay.Balance },
-                trailing = "›",
+                trailing = balanceTrailing + " ›",
                 onKey = if (ruleSessionActive) linearDpadFocus(next = unlockFocus) else null,
             )
             // A parent passing the TV during a session needs the same temporary-unlock door
