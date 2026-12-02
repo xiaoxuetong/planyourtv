@@ -246,23 +246,57 @@ object RestQuizOverlay {
     }
 
     /**
-     * ActivityManager.forceStopPackage by reflection: the method is @hide and the
-     * permission is signature|privileged, so this only works where the whitelist
-     * grants it (the mt5862 projector). A plain startActivity-home would leave the
-     * video app running behind the lock desktop; su does not exist on that firmware.
+     * Kill the video app in front, by whichever privileged path this firmware grants:
+     * the @hide ActivityManager.forceStopPackage (FORCE_STOP_PACKAGES, whitelist
+     * permitting) first, then the freeze-kill through CHANGE_COMPONENT_ENABLED_STATE
+     * — the same privilege that freezes the firmware's settings package, so it is
+     * proven on the mt5862 projector. Disabling a package kills its processes;
+     * restoring DEFAULT right after leaves it enabled but dead. Neither is available
+     * on a normal install (SecurityException) and the caller falls back to the
+     * guard's bring-home, which still fronts the lock desktop.
      */
     private fun forceStopPackage(packageName: String): Boolean {
-        val am = service?.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
-            ?: return false
-        val method = android.app.ActivityManager::class.java.methods.firstOrNull {
-            it.name == "forceStopPackage"
-        } ?: return false
-        method.isAccessible = true
+        val svc = service ?: return false
+        val pm = svc.applicationContext.packageManager
+        // Already frozen (e.g. the mode's settings guard): re-enabling would undo
+        // that freeze, so leave the kill to the bring-home path below.
+        val current = runCatching { pm.getApplicationEnabledSetting(packageName) }
+            .getOrDefault(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+        if (current == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
+            current == android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+        ) {
+            Log.w(TAG, "not killing frozen package " + packageName)
+            return false
+        }
+        val am = svc.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        if (am != null) {
+            val method = android.app.ActivityManager::class.java.methods.firstOrNull {
+                it.name == "forceStopPackage"
+            }
+            if (method != null) {
+                method.isAccessible = true
+                val privileged = runCatching {
+                    method.invoke(am, packageName)
+                    true
+                }.onFailure {
+                    Log.i(TAG, "privileged force-stop unavailable (" + it.message + ")")
+                }.getOrDefault(false)
+                if (privileged) return true
+            }
+        }
         return runCatching {
-            method.invoke(am, packageName) as? Boolean ?: true
+            pm.setApplicationEnabledSetting(
+                packageName, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, 0,
+            )
+            // Give the package manager a beat to kill the process before restoring.
+            Thread.sleep(250)
+            pm.setApplicationEnabledSetting(
+                packageName, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, 0,
+            )
+            Log.i(TAG, "freeze-killed " + packageName)
             true
         }.onFailure {
-            Log.w(TAG, "forceStopPackage failed for " + packageName, it)
+            Log.w(TAG, "freeze-kill failed for " + packageName, it)
         }.getOrDefault(false)
     }
 
