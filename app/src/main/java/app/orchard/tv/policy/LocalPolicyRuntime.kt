@@ -1283,6 +1283,7 @@ object LocalPolicyRuntime {
     @Synchronized
     fun onForegroundChanged(pkg: String) {
         if (!initialized || pkg.isBlank()) return
+        val wasVideoApp = foregroundInTimedApp()
         foregroundPackage = pkg
         if (guardStatus == GuardStatus.ENFORCING && session == null && !studyMode &&
             lockReason == LockReason.SESSION_SPENT
@@ -1290,6 +1291,19 @@ object LocalPolicyRuntime {
             // The child left the video app (or opened another one): re-evaluate, so
             // the spent card gives way to the desktop lock or to a new decision.
             evaluateNow()
+        }
+        // Sitting on the desktop ends the session on the spot: the unspent budget
+        // refunds to the parked balance right here, not at the next deliberate stop.
+        // Watching is the only thing that spends, and the child has stopped watching.
+        if (guardStatus == GuardStatus.ENFORCING && session != null && !studyMode &&
+            wasVideoApp && pkg == context?.packageName
+        ) {
+            finishSession(
+                parentStop = false,
+                emitCue = false,
+                reasonOverride = PolicyEndReason.USER_EXIT,
+            )
+            return
         }
         val configured = rules?.normalized()
         val unlimited = pkg in configured?.effectiveUnlimitedPackages.orEmpty()
