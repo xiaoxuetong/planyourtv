@@ -230,7 +230,10 @@ fun LockGuardPanel(
                 // sheet Home's control center opens; Back returns here.
                 MenuRow(
                     glyph = Glyph.Check,
-                    text = stringResource(R.string.cc_time_balance),
+                    text = stringResource(R.string.cc_time_balance) +
+                        " · " + formatMinutesShort(
+                            PolicyModeCoordinator.parkedQuizRewardSeconds(),
+                        ),
                     onClick = {
                         onDismiss()
                         vm.overlay = app.orchard.tv.Overlay.Balance
@@ -266,5 +269,17 @@ fun LockGuardPanel(
                 ParentCenterQrHint(load = visible)
             }
         }
+    }
+}
+
+/** "45 分钟" / "1 小时 15 分钟"; a sub-minute balance reads "0 分钟". */
+private fun formatMinutesShort(seconds: Long): String {
+    val safe = seconds.coerceAtLeast(0)
+    val hours = safe / 3600
+    val minutes = (safe % 3600) / 60
+    return when {
+        hours > 0 && minutes > 0 -> "$hours 小时 $minutes 分钟"
+        hours > 0 -> "$hours 小时"
+        else -> "$minutes 分钟"
     }
 }
