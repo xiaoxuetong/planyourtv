@@ -3803,12 +3803,10 @@ object LocalPolicyRuntime {
             lastSessionEndedAt = if (restUntil > 0L) endedAt else 0L
             breakUntil = restUntil
         }
-        // The unspent budget returns to the balance: a restart, a crash, a rest that cuts
-        // the session short must never lose the seconds the child earned but did not watch.
-        // Deliberate ends (parent stop, mode switch, window close) do not credit.
-        if (refundSeconds > 0L && !outsidePlan && !parentStop && !endBySwitch &&
-            reportedEnd != PolicyEndReason.WINDOW_END
-        ) {
+        // Only the seconds actually watched leave the balance. Whatever the budget still
+        // held returns to it on every end: a restart, a crash, a rest, a parent stop, a mode
+        // switch, a window close — none of them is watching, so none of them spends.
+        if (refundSeconds > 0L && !outsidePlan) {
             pendingQuizRewardSeconds = (pendingQuizRewardSeconds + refundSeconds)
                 .coerceAtMost(rules?.normalized()?.takeIf { it.isUsable }?.effectiveSessionCapMinutes?.times(60L)
                 ?: Long.MAX_VALUE)
