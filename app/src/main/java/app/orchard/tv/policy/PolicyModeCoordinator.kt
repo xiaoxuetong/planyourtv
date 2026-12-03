@@ -251,12 +251,12 @@ object PolicyModeCoordinator {
     /** Last local access scope seen by the collector; Home reloads only when this changes. */
     private var lastLocalScopeFingerprint: String? = null
     /**
-     * Last local session state seen by the collector. The engines publish every second, but a
+     * Last local session state seen by the collector. A session end is a real transition the
      * real PENDING/ACTIVE/IDLE transition must reach the phone without waiting for the five
      * minute heartbeat, because the phone uses it as the device-level start mutex.
      */
     private var lastObservedSessionState: SessionState? = null
-    /** Dedupe for the hosted-flow trace; the engines publish every second. */
+    /** Dedupe for the hosted-flow trace; the engines republish on real changes. */
     private var lastFlowStateTrace = ""
 
     @Synchronized
@@ -381,7 +381,7 @@ object PolicyModeCoordinator {
                 ) {
                     reportModeNow()
                 }
-                // The local engine publishes every second, but Home only needs a reload when the
+                // Home only reloads when the
                 // usable-app scope actually changes. This is what makes a local/cloud app-list
                 // edit visible immediately instead of at the next session.
                 val fingerprint = accessFingerprint(local)

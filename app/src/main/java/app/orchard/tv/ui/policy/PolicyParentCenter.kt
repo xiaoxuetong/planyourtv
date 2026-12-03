@@ -117,6 +117,8 @@ private class VerifyRequest(
 @Composable
 fun PolicyParentCenter(onClose: () -> Unit) {
     val state by PolicyModeCoordinator.state.collectAsState()
+    // The parent pane shows a live session countdown; it rides the ticking flow now.
+    val tick by LocalPolicyRuntime.ticking.collectAsState()
     val cloudState by PolicyRuntime.state.collectAsState()
     val remoteState by PolicyRuntime.remotePolicy.collectAsState()
     val remote = remoteState
@@ -1524,6 +1526,7 @@ fun PolicyParentCenter(onClose: () -> Unit) {
                             } else {
                                 V6SummaryPane(
                                     state = state,
+                                    tick = tick,
                                     remote = summaryRemote,
                                     focused = focusedTarget,
                                     readFocus = summaryReadFocus,

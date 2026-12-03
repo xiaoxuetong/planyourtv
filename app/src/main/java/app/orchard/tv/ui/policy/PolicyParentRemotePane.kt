@@ -36,6 +36,7 @@ import app.orchard.tv.ui.theme.Palette
 import app.orchard.tv.ui.theme.Type
 import com.planyourtv.policy.LocalRules
 import com.planyourtv.policy.LocalTimeWindow
+import app.orchard.tv.policy.LocalPolicyRuntime
 import com.planyourtv.policy.PolicyUiState
 import com.planyourtv.policy.RemoteHandoffState
 import com.planyourtv.policy.RemotePolicy
@@ -417,6 +418,7 @@ internal fun V6WaitConfigPane(
 @Composable
 internal fun V6SummaryPane(
     state: PolicyUiState,
+    tick: LocalPolicyRuntime.TickingUi,
     remote: RemotePolicy,
     focused: ParentFocusTarget?,
     readFocus: FocusRequester,
@@ -439,7 +441,7 @@ internal fun V6SummaryPane(
                     state.sessionState == SessionState.ACTIVE ->
                         stringResource(
                             R.string.policy_v6_redeem_active,
-                            (state.effectiveRemainingSeconds.coerceAtLeast(60L) / 60L).toInt(),
+                            (tick.effectiveRemainingSeconds.coerceAtLeast(60L) / 60L).toInt(),
                         )
                     state.sessionState == SessionState.PENDING ->
                         stringResource(R.string.policy_parent_status_pending)

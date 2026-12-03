@@ -62,7 +62,9 @@ object PolicyRuntime {
     private const val LEGACY_PIN_ITERATIONS = 100_000
     private const val MAX_FAILED = 5
     private const val LOCKOUT_MS = 30_000L
-    private const val SAVE_EVERY_TICKS = 5L
+    // Same reasoning as the local runtime: the tick's checkpoint bounds crash recovery, and
+    // every real end writes durably, so 15 s keeps the story straight at a third of the IO.
+    private const val SAVE_EVERY_TICKS = 15L
     private const val REPORT_INTERVAL_MS = 30_000L
     private const val SYNC_PENDING_MS = 5_000L
     private const val SYNC_ACTIVE_MS = 10_000L
@@ -1048,8 +1050,8 @@ object PolicyRuntime {
                 userIconUrl = nextIcon
                 validUntil = label
                 saveSession()
+                publish()
             }
-            publish()
             return
         }
         if (!usable) {

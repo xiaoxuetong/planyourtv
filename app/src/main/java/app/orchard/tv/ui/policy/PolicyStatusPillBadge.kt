@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import app.orchard.tv.policy.LocalPolicyRuntime
 import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.flow.combine
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -67,18 +69,18 @@ private data class BadgeState(
     val totalSeconds: Long,
 )
 
-private fun badgeStateOf(state: PolicyUiState): BadgeState {
+private fun badgeStateOf(state: PolicyUiState, tick: LocalPolicyRuntime.TickingUi): BadgeState {
     // A temporary unlock and study mode never show a child session countdown.
     val active = state.sessionState == SessionState.ACTIVE &&
         state.guardState == GuardStatus.ENFORCING
-    val remaining = if (active) state.effectiveRemainingSeconds.coerceAtLeast(0L) else 0L
+    val remaining = if (active) tick.effectiveRemainingSeconds.coerceAtLeast(0L) else 0L
     return BadgeState(
         mode = state.mode,
         guard = state.guardState,
-        counting = active && remaining > 0 && state.totalSeconds > 0,
+        counting = active && remaining > 0 && tick.totalSeconds > 0,
         seconds = if (active) roundUpToTen(remaining) else 0L,
         remainingSeconds = remaining,
-        totalSeconds = if (active) state.totalSeconds.coerceAtLeast(0L) else 0L,
+        totalSeconds = if (active) tick.totalSeconds.coerceAtLeast(0L) else 0L,
     )
 }
 
@@ -102,12 +104,19 @@ internal fun policyModeGlyph(mode: PolicyMode): Glyph = when (mode) {
 @Composable
 fun PolicyStatusPillBadge(foreground: Color) {
     val badgeFlow = remember {
-        PolicyModeCoordinator.state
-            .map(::badgeStateOf)
+        // The ticking flow carries the countdown so the ring moves every second without
+        // recomposing off the main state, which now emits only on real changes.
+        combine(
+            PolicyModeCoordinator.state,
+            LocalPolicyRuntime.ticking,
+        ) { st, tick -> badgeStateOf(st, tick) }
             .distinctUntilChanged()
     }
     val badge by badgeFlow.collectAsState(
-        initial = badgeStateOf(PolicyModeCoordinator.state.value),
+        initial = badgeStateOf(
+            PolicyModeCoordinator.state.value,
+            LocalPolicyRuntime.ticking.value,
+        ),
     )
     val modeLabel = stringResource(
         when (badge.mode) {

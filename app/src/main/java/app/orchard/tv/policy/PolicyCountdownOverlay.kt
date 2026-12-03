@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
+import app.orchard.tv.policy.LocalPolicyRuntime
 import com.planyourtv.policy.PolicyMode
 import com.planyourtv.policy.PolicyUiState
 import com.planyourtv.policy.SessionState
@@ -102,8 +103,13 @@ object PolicyCountdownOverlay {
         Log.i(TAG, "windowManager=${windowManager != null}, interactive=$screenInteractive")
         registerScreenReceiver(service)
         job = scope.launch {
-            PolicyModeCoordinator.state
-                .map(::ballStateOf)
+            // The ticking numbers come off the ticking flow: the countdown is the one face
+            // that must move every second, and this way it does without dragging the whole
+            // PolicyUiState (and every other collector) through a per-second recompose.
+            kotlinx.coroutines.flow.combine(
+                PolicyModeCoordinator.state,
+                LocalPolicyRuntime.ticking,
+            ) { state, tick -> ballStateOf(state, tick) }
                 .distinctUntilChanged()
                 .collect { _ -> evaluate(PolicyModeCoordinator.state.value) }
         }
@@ -154,7 +160,11 @@ object PolicyCountdownOverlay {
     }
 
     private fun evaluate(state: PolicyUiState) {
-        val desired = if (!aerialVisible && screenInteractive) ballStateOf(state) else null
+        val desired = if (!aerialVisible && screenInteractive) {
+            ballStateOf(state, LocalPolicyRuntime.ticking.value)
+        } else {
+            null
+        }
         if (desired == null) {
             removeWindow()
             return
@@ -168,17 +178,17 @@ object PolicyCountdownOverlay {
         }
     }
 
-    private fun ballStateOf(state: PolicyUiState): BallState? {
+    private fun ballStateOf(state: PolicyUiState, tick: LocalPolicyRuntime.TickingUi): BallState? {
         if (state.sessionState != SessionState.ACTIVE) return null
         if (state.mode != PolicyMode.LOCAL && state.mode != PolicyMode.CLOUD) return null
-        val remaining = state.effectiveRemainingSeconds
+        val remaining = tick.effectiveRemainingSeconds
         if (remaining <= 0L || remaining > LAST_SECONDS) return null
-        if (state.totalSeconds <= 0L) return null
+        if (tick.totalSeconds <= 0L) return null
         return BallState(
             mode = state.mode,
             seconds = roundUpToTen(remaining),
             remainingSeconds = remaining,
-            totalSeconds = state.totalSeconds,
+            totalSeconds = tick.totalSeconds,
         )
     }
 

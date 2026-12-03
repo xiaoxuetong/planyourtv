@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import app.orchard.tv.policy.LocalPolicyRuntime
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.withFrameNanos
@@ -53,6 +54,9 @@ import com.planyourtv.policy.SessionState
 @Composable
 fun BalanceSheet(onDismiss: () -> Unit) {
     val state by PolicyModeCoordinator.state.collectAsState()
+    // The session seconds move every second while the sheet is open; they ride the ticking
+    // flow now (the main state publishes on real changes only).
+    val tick by LocalPolicyRuntime.ticking.collectAsState()
     val plan = state.unlockRoutePlan
 
     val parkedSeconds = PolicyModeCoordinator.parkedQuizRewardSeconds()
@@ -60,7 +64,7 @@ fun BalanceSheet(onDismiss: () -> Unit) {
     // session shows its own remaining seconds; the day quota only counts when there is no
     // balance to spend (the balance converts to a session on spend).
     val remainingToday = when {
-        state.sessionState == SessionState.ACTIVE -> state.remainingSeconds
+        state.sessionState == SessionState.ACTIVE -> tick.remainingSeconds
         parkedSeconds > 0L -> parkedSeconds
         plan != null -> plan.quotaRemainingSeconds ?: -1L
         else -> -1L

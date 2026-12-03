@@ -53,7 +53,21 @@ class OutsidePlanManualTimerTest {
         studyEarnEnabled = studyEarnEnabled,
     )
 
-    private fun state() = LocalPolicyRuntime.state.value
+    // The per-second countdown now rides the ticking flow; a read that must see the current
+// budget merges it back into the state the test asserts on.
+private fun state(): com.planyourtv.policy.PolicyUiState {
+    val base = LocalPolicyRuntime.state.value
+    val tick = LocalPolicyRuntime.ticking.value
+    return base.copy(
+        remainingSeconds = tick.remainingSeconds,
+        effectiveRemainingSeconds = tick.effectiveRemainingSeconds,
+        totalSeconds = tick.totalSeconds,
+        windowRemainingSeconds = tick.windowRemainingSeconds,
+        restRemainingSeconds = tick.restRemainingSeconds,
+        parentUnlockRemainingSeconds = tick.parentUnlockRemainingSeconds,
+        studyRemainingSeconds = tick.studyRemainingSeconds,
+    )
+}
 
     private fun startRuntime(rules: LocalRules = rules()) {
         app = RuntimeEnvironment.getApplication()
@@ -172,7 +186,8 @@ class OutsidePlanManualTimerTest {
         assertTrue(LocalPolicyRuntime.endSessionByUser())
 
         assertEquals(5L, state().dailyUsedSeconds)
-        assertTrue(state().restRemainingSeconds > 0L)
-        assertEquals(LockReason.RESTING, state().lockReason)
+        // The child's own exit is a deliberate end: the budget refunds and no rest follows.
+        assertEquals(0L, state().restRemainingSeconds)
+        assertEquals(LockReason.MANUAL_WAITING, state().lockReason)
     }
 }

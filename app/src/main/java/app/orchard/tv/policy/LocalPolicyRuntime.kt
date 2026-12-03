@@ -103,7 +103,14 @@ import java.util.UUID
  */
 object LocalPolicyRuntime {
     private const val TAG = "LocalPolicy"
-    private const val SAVE_EVERY_TICKS = 5L
+    // A 5 s checkpoint wrote MMKV three times a minute while the child watched; the crash-
+    // recovery gap it closed is bounded by this anyway, and the durable write at every real
+    // end carries the settlement, so 15 s keeps recovery honest at a third of the IO.
+    private const val SAVE_EVERY_TICKS = 15L
+    // The study round keeps its own 5 s cadence: its write is a single small record (not the
+    // runtime checkpoint's settlement blob), and a restart must not hand the child back the
+    // seconds the round already spent (StudyRoundRuntimeTest pins this).
+    private const val STUDY_ROUND_SAVE_EVERY_TICKS = 5L
     private const val RUNTIME_SYNC_EVERY_CHECKPOINTS = 6
     private const val USAGE_PROGRESS_SECONDS = 30L
     private const val SETTLED_GRANT_LIMIT = 32
@@ -222,6 +229,27 @@ object LocalPolicyRuntime {
 
     private val _state = MutableStateFlow(PolicyUiState(mode = PolicyMode.LOCAL, loaded = false))
     val state: StateFlow<PolicyUiState> = _state.asStateFlow()
+
+    /**
+     * The per-second countdown, split off [state]: only the ticking numbers (the session's
+     * remaining seconds, the window/rest/parent-unlock counters) land here. The main state
+     * keeps emitting on real changes only — its per-second emission once drove every collector
+     * (both overlay objects, the guard's relay, the coordinator's copy chain and the Compose
+     * readers) through the same work every second the child watched, and that steady churn was
+     * the largest main-thread load we carried while a video played.
+     */
+    data class TickingUi(
+        val effectiveRemainingSeconds: Long = 0,
+        val remainingSeconds: Long = 0,
+        val totalSeconds: Long = 0,
+        val windowRemainingSeconds: Long = 0,
+        val restRemainingSeconds: Long = 0,
+        val parentUnlockRemainingSeconds: Long = 0,
+        val studyRemainingSeconds: Long = 0,
+    )
+
+    private val _ticking = MutableStateFlow(TickingUi())
+    val ticking: StateFlow<TickingUi> = _ticking.asStateFlow()
 
     private val _revision = MutableStateFlow(0L)
     val revision: StateFlow<Long> = _revision.asStateFlow()
@@ -2233,7 +2261,7 @@ object LocalPolicyRuntime {
         }
         studyRound = updated
         studyRoundSavedTick += 1L
-        if (studyRoundSavedTick >= SAVE_EVERY_TICKS) {
+        if (studyRoundSavedTick >= STUDY_ROUND_SAVE_EVERY_TICKS) {
             studyRoundSavedTick = 0L
             persistStudyRound(updated)
         }
@@ -3394,7 +3422,7 @@ object LocalPolicyRuntime {
                     nowMs = now,
                 ),
             )
-            publish()
+            publishTicking()
             return
         }
 
@@ -3435,7 +3463,16 @@ object LocalPolicyRuntime {
             return
         }
         lockManualWaiting(configured)
-        publish()
+        // This runs every second while a rest counts down, and the full publish rebuilt the
+        // whole UiState (route plan, window scans, label strings) for a number only the rest
+        // faces read. Steady countdowns move the counters through the light update; any real
+        // transition (a lock-reason flip, a guard phase change such as a parent override
+        // ending — the caller relies on this publish to carry it) takes the full rebuild.
+        val prev = _state.value
+        val steady = prev.lockReason == lockReason &&
+            prev.guardState == guardStatus &&
+            prev.sessionState == SessionState.IDLE
+        if (steady) publishResting() else publish()
     }
 
     /**
@@ -4269,6 +4306,51 @@ object LocalPolicyRuntime {
         )
     }
 
+    /**
+     * The per-second update while a rest counts down: refresh the rest seconds in both flows.
+     * The full [publish] would rebuild the whole UiState for one moving number; the resting
+     * faces (lock detail line, lock time summary, floating card countdown) read exactly these.
+     */
+    private fun publishResting() {
+        val now = System.currentTimeMillis()
+        val remaining = LocalRestPolicy.remainingSeconds(breakUntil, now)
+        restRemainingSeconds = remaining
+        _ticking.value = _ticking.value.copy(
+            restRemainingSeconds = remaining,
+        )
+        // The state flow carries the seconds for the lock-desktop faces; StateFlow dedupes
+        // the (rare) no-change case, and the copy cost is one small data class.
+        _state.value = _state.value.copy(restRemainingSeconds = remaining)
+    }
+    /**
+     * The tick's per-second update: only the countdown numbers. The full [publish] rebuilds
+     * the whole PolicyUiState — rules normalize, route planning, window scans, label strings —
+     * none of which changes second to second, and every collector downstream then redid the
+     * same work at the same rate. The tick only moves the clock, so it moves only this flow.
+     */
+    private fun publishTicking() {
+        val current = session
+        val pending = pendingRemoteStart
+        val now = System.currentTimeMillis()
+        val effective = current?.let {
+            SessionTiming.effectiveRemainingSeconds(
+                budgetRemainingSeconds = it.remainingSeconds,
+                wallDeadlineEpochMs = it.wallDeadlineEpochMs,
+                nowMs = now,
+            )
+        } ?: pending?.durationSeconds ?: 0L
+        val st = _state.value
+        _ticking.value = TickingUi(
+            effectiveRemainingSeconds = effective,
+            remainingSeconds = current?.remainingSeconds ?: pending?.durationSeconds ?: 0L,
+            totalSeconds = current?.totalSeconds ?: pending?.durationSeconds ?: 0L,
+            windowRemainingSeconds = st.windowRemainingSeconds,
+            restRemainingSeconds = st.restRemainingSeconds,
+            parentUnlockRemainingSeconds = st.parentUnlockRemainingSeconds,
+            studyRemainingSeconds = st.studyRemainingSeconds,
+        )
+    }
+
     private fun publish() {
         val configured = rules?.normalized()
         val current = session
@@ -4412,6 +4494,16 @@ object LocalPolicyRuntime {
                 },
             validUntil = pending?.validUntilLabel.orEmpty(),
             lockReason = lockReason,
+        )
+        // The countdown ride-along. StateFlow dedupes, so when nothing ticks this is free.
+        _ticking.value = TickingUi(
+            effectiveRemainingSeconds = effectiveRemaining,
+            remainingSeconds = current?.remainingSeconds ?: pending?.durationSeconds ?: 0L,
+            totalSeconds = current?.totalSeconds ?: pending?.durationSeconds ?: 0L,
+            windowRemainingSeconds = windowRemaining,
+            restRemainingSeconds = if (lockReason == LockReason.RESTING) breakRemaining else 0L,
+            parentUnlockRemainingSeconds = _state.value.parentUnlockRemainingSeconds,
+            studyRemainingSeconds = _state.value.studyRemainingSeconds,
         )
         _revision.value = _revision.value + 1L
     }

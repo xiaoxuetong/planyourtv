@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
+import app.orchard.tv.system.DiagLog
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
@@ -111,18 +112,21 @@ object RestQuizOverlay {
             ) { state, quizRequest ->
                 state to quizRequest
             }.collect { (state, quizRequest) ->
-                val interactive = (service.getSystemService(Context.POWER_SERVICE) as? PowerManager)
-                    ?.isInteractive ?: true
+                // The main state now emits only on real changes, but this fast path keeps the
+                // common idle case free of the PowerManager lookup even when emissions land.
+                val showingNow = showing
                 val resting = state.mode != PolicyMode.NONE &&
                     state.lockReason == LockReason.RESTING &&
-                    state.restRemainingSeconds > 0L &&
-                    interactive
-                // The spent choice is not dismissable: without a balance the child must
-                // answer or leave, so only a new rest or request re-arms the window after
-                // its own hideNow().
+                    state.restRemainingSeconds > 0L
                 val spent = state.mode != PolicyMode.NONE &&
                     state.lockReason == LockReason.SESSION_SPENT
-                if (resting || spent || quizRequest != null) {
+                if (!(resting || spent || quizRequest != null) && !showingNow && suppressed) {
+                    return@collect
+                }
+                val interactive = (service.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                    ?.isInteractive ?: true
+                val restingNow = resting && interactive
+                if (restingNow || spent || quizRequest != null) {
                     suppressed = false
                     show(service)
                 } else if (!suppressed) {
@@ -195,7 +199,7 @@ object RestQuizOverlay {
             host.show({ RestOverlayRoot() }, focusable = focusable)
         }
         host.show({ RestOverlayRoot() }, focusable = quizActive)
-        Log.i(TAG, "overlay shown")
+        DiagLog.i("overlay shown")
     }
 
     private fun hide() {
@@ -204,7 +208,9 @@ object RestQuizOverlay {
         quizActive = false
         app.orchard.tv.ui.policy.QuizSfx.release()
         host?.hide()
-        Log.i(TAG, "overlay hidden")
+        // Once per real transition, not once per state emission: the collector runs on every
+        // publish while the child watches, and a hidden overlay hid nothing after the first.
+        DiagLog.i("overlay hidden")
     }
 
     /**

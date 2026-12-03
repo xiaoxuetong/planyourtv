@@ -47,7 +47,21 @@ class LocalPolicyRuntimeWebUnlockTest {
         studyEarnEnabled = true,
     )
 
-    private fun state() = LocalPolicyRuntime.state.value
+    // The per-second countdown now rides the ticking flow; a read that must see the current
+// budget merges it back into the state the test asserts on.
+private fun state(): com.planyourtv.policy.PolicyUiState {
+    val base = LocalPolicyRuntime.state.value
+    val tick = LocalPolicyRuntime.ticking.value
+    return base.copy(
+        remainingSeconds = tick.remainingSeconds,
+        effectiveRemainingSeconds = tick.effectiveRemainingSeconds,
+        totalSeconds = tick.totalSeconds,
+        windowRemainingSeconds = tick.windowRemainingSeconds,
+        restRemainingSeconds = tick.restRemainingSeconds,
+        parentUnlockRemainingSeconds = tick.parentUnlockRemainingSeconds,
+        studyRemainingSeconds = tick.studyRemainingSeconds,
+    )
+}
 
     @Before
     fun setUp() {
