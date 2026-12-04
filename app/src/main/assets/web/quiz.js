@@ -5129,6 +5129,24 @@ difficulty — тек easy, medium немесе hard.
   // key must never be forwarded to an unrelated compatible gateway.
   const V35_TEXTS = {
     zh: {
+      speechSourceLabel: "语音来源",
+      speechSourceBing: "Bing 在线语音",
+      speechSourceDeepSeek: "DeepSeek",
+      speechSourceBingHint: "默认来源，无需 API Key；朗读文本会发送到 Bing 语音服务，接口非官方，可能随时失效。",
+      speechSourceDeepSeekHint: "复用「AI 设置」中保存的 DeepSeek Key 和 stella 音色，按字符计费。",
+      speechDeepSeekUnavailable: "DeepSeek 语音尚不可用。请先填写官方 https://api.deepseek.com 地址并保存 Key。",
+      speechBingNoticeTitle: "关于 Bing 在线语音",
+      speechBingNoticeData: "题目、选项、答案和解题过程会发送到微软 Bing 服务器，仅用于合成语音。",
+      speechBingNoticeStability: "使用 Bing 翻译网页的非官方接口，不是微软开放 API；可能随时失效、限流或变更，朗读失败不影响答题。",
+      speechBingNoticePersonal: "请勿在题目内容中包含姓名、学校、电话、住址等个人信息。",
+      speechVoiceLabel: "Bing 音色",
+      speechVoiceXiaoxiao: "晓晓 · 女声",
+      speechVoiceYunxi: "云希 · 男声",
+      speechVoiceXiaoyan: "晓颜 · 女童",
+      speechVoiceYunxia: "云夏 · 男童",
+      speechPreview: "在电视上试听",
+      speechPreviewStarting: "正在发送到电视…",
+      speechPreviewStarted: "已开始试听，请调高电视音量。",
       speechTitle: "开启语音播报",
       speechHint: "答题时自动朗读；答错或超时后再朗读答案和解题过程。",
       speechContent: "朗读内容",
@@ -5144,6 +5162,24 @@ difficulty — тек easy, medium немесе hard.
       err_SPEECH_CONTENT_REQUIRED: "请至少勾选一项朗读内容。",
     },
     en: {
+      speechSourceLabel: "Voice source",
+      speechSourceBing: "Bing (online)",
+      speechSourceDeepSeek: "DeepSeek",
+      speechSourceBingHint: "Default source, no API key; the reading text is sent to Bing speech. The interface is unofficial and may stop working at any time.",
+      speechSourceDeepSeekHint: "Reuses the DeepSeek key saved in AI settings and the stella voice, billed by character.",
+      speechDeepSeekUnavailable: "DeepSeek speech is not available yet. Save the official https://api.deepseek.com address and a key first.",
+      speechBingNoticeTitle: "About Bing online speech",
+      speechBingNoticeData: "Question, option, answer and explanation text is sent to Microsoft Bing servers, only to synthesize speech.",
+      speechBingNoticeStability: "It uses the Bing translator web interface, not an official Microsoft API; it may fail, throttle or change at any time. A speech failure never blocks the quiz.",
+      speechBingNoticePersonal: "Do not include names, schools, phone numbers, addresses or similar personal information in question content.",
+      speechVoiceLabel: "Bing voice",
+      speechVoiceXiaoxiao: "Xiaoxiao · Female",
+      speechVoiceYunxi: "Yunxi · Male",
+      speechVoiceXiaoyan: "Xiaoyan · Girl",
+      speechVoiceYunxia: "Yunxia · Boy",
+      speechPreview: "Preview on TV",
+      speechPreviewStarting: "Sending to the TV…",
+      speechPreviewStarted: "Preview started; raise the TV volume.",
       speechTitle: "Read questions aloud",
       speechHint: "Reads each question automatically; the answer and explanation are read after a wrong or timed-out reply.",
       speechContent: "Read aloud",
@@ -6191,9 +6227,18 @@ difficulty — тек easy, medium немесе hard.
   let bankManageReturnOverlay = false;
   let subjectSwitching = false;
   let providerState = { aiSupported: true, consentAccepted: false, configured: false, baseUrl: "", model: "", speech: null };
+  const BING_VOICES = [
+    { id: "zh-CN-XiaoxiaoNeural", labelKey: "speechVoiceXiaoxiao" },
+    { id: "zh-CN-YunxiNeural", labelKey: "speechVoiceYunxi" },
+    { id: "zh-CN-XiaoyanNeural", labelKey: "speechVoiceXiaoyan" },
+    { id: "zh-CN-YunxiaNeural", labelKey: "speechVoiceYunxia" },
+  ];
+  const BING_DEFAULT_VOICE = "zh-CN-XiaoxiaoNeural";
   const DEFAULT_SPEECH = {
     initialized: false,
     enabled: true,
+    source: "bing",
+    voice: BING_DEFAULT_VOICE,
     readPrompt: true,
     readOptions: true,
     readAnswer: true,
@@ -8323,9 +8368,13 @@ let presetBank = { bankId: "", total: 0, available: 0 };
 
   function normalizeSpeech(raw) {
     const src = raw && typeof raw === "object" ? raw : {};
+    const source = src.source === "deepseek" ? "deepseek" : "bing";
+    const knownVoice = BING_VOICES.some((voice) => voice.id === src.voice);
     return {
       initialized: src.initialized === true,
       enabled: src.enabled !== false,
+      source,
+      voice: knownVoice ? src.voice : BING_DEFAULT_VOICE,
       readPrompt: src.readPrompt !== false,
       readOptions: src.readOptions !== false,
       readAnswer: src.readAnswer !== false,
@@ -8351,20 +8400,83 @@ let presetBank = { bankId: "", total: 0, available: 0 };
 
   function renderSpeech() {
     if (!$("speechSettings")) return;
-    const visible = providerState.aiSupported !== false && isOfficialDeepSeek($("baseUrl").value);
+    // Bing needs no key and works everywhere; DeepSeek stays bound to its
+    // official host because the stored key must never reach a gateway.
+    const visible = providerState.aiSupported !== false;
     $("speechSettings").classList.toggle("hidden", !visible);
     if (!visible) return;
-    $("speechEnabled").checked = speechState.enabled;
+    for (const button of document.querySelectorAll("[data-speech-source]")) {
+      button.setAttribute(
+        "aria-pressed",
+        button.dataset.speechSource === speechState.source ? "true" : "false",
+      );
+    }
+    const bing = speechState.source === "bing";
+    $("speechSourceHint").textContent = bing
+      ? t("speechSourceBingHint")
+      : t(
+          isOfficialDeepSeek($("baseUrl").value)
+            ? "speechSourceDeepSeekHint"
+            : "speechDeepSeekUnavailable",
+        );
+    $("speechBingNotice").classList.toggle("hidden", !bing);
+    $("speechVoiceBlock").classList.toggle("hidden", !bing);
+    renderSpeechVoiceChips();
+    $("speechPreview").disabled = !bing && !isOfficialDeepSeek($("baseUrl").value);
     $("speechPrompt").checked = speechState.readPrompt;
     $("speechOptions").checked = speechState.readOptions;
     $("speechAnswer").checked = speechState.readAnswer;
-    for (const id of ["speechPrompt", "speechOptions", "speechAnswer"]) {
-      $(id).disabled = !speechState.enabled;
-    }
-    $("speechContent").classList.toggle("is-off", !speechState.enabled);
     // The saved switch is default-on, but an upgraded TV must not start
     // uploading quiz text until the parent saves this page once.
     $("speechSaveHint").classList.toggle("hidden", speechState.initialized && !speechDirty);
+  }
+
+  function renderSpeechVoiceChips() {
+    const box = $("speechVoiceChips");
+    if (!box) return;
+    if (box.childElementCount !== BING_VOICES.length) {
+      box.textContent = "";
+      for (const voice of BING_VOICES) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "choice-chip";
+        button.dataset.speechVoice = voice.id;
+        button.textContent = t(voice.labelKey);
+        button.addEventListener("click", () => {
+          speechState.voice = voice.id;
+          speechDirty = true;
+          renderSpeech();
+        });
+        box.appendChild(button);
+      }
+    }
+    for (const button of box.querySelectorAll("[data-speech-voice]")) {
+      button.setAttribute(
+        "aria-pressed",
+        button.dataset.speechVoice === speechState.voice ? "true" : "false",
+      );
+      const voice = BING_VOICES.find((item) => item.id === button.dataset.speechVoice);
+      if (voice) button.textContent = t(voice.labelKey);
+    }
+  }
+
+  async function previewSpeech() {
+    const button = $("speechPreview");
+    if (button) button.disabled = true;
+    $("speechPreviewHint").textContent = t("speechPreviewStarting");
+    try {
+      await api("/api/quiz/admin/speech/preview", {
+        method: "POST",
+        admin: true,
+        body: { source: speechState.source, voice: speechState.voice },
+      });
+      $("speechPreviewHint").textContent = t("speechPreviewStarted");
+    } catch (error) {
+      $("speechPreviewHint").textContent = "";
+      setProviderError(error);
+    } finally {
+      if (button) button.disabled = false;
+    }
   }
 
   function speechHasContent() {
@@ -11355,17 +11467,16 @@ let presetBank = { bankId: "", total: 0, available: 0 };
     };
     const key = $("apiKey").value.trim();
     if (includeKey && key) payload.apiKey = key;
-    // Sending speech only for the official host preserves a previous DeepSeek
-    // choice when the parent switches to another provider, and keeps a foreign
-    // gateway from being mistaken for a voice-capable endpoint.
-    if (isOfficialDeepSeek(payload.baseUrl)) {
-      payload.speech = {
-        enabled: speechState.enabled,
-        readPrompt: speechState.readPrompt,
-        readOptions: speechState.readOptions,
-        readAnswer: speechState.readAnswer,
-      };
-    }
+    // Speech always rides along: Bing needs no host, and a DeepSeek choice is
+    // validated (and rejected) server-side when the host is not official.
+    payload.speech = {
+      source: speechState.source,
+      voice: speechState.voice,
+      enabled: speechState.enabled,
+      readPrompt: speechState.readPrompt,
+      readOptions: speechState.readOptions,
+      readAnswer: speechState.readAnswer,
+    };
     return payload;
   }
 
@@ -15287,7 +15398,14 @@ let presetBank = { bankId: "", total: 0, available: 0 };
         speechDirty = true;
         renderSpeech();
       });
-    }
+    }    document.querySelectorAll("[data-speech-source]").forEach((button) => {
+      button.addEventListener("click", () => {
+        speechState.source = button.dataset.speechSource;
+        speechDirty = true;
+        renderSpeech();
+      });
+    });
+    $("speechPreview").addEventListener("click", previewSpeech);
     document.querySelectorAll("[data-provider-preset]").forEach((button) => {
       button.addEventListener("click", () => applyProviderPreset(button.dataset.providerPreset));
     });

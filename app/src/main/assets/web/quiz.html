@@ -926,34 +926,38 @@
           <p id="keyHint" class="hint"></p>
 
           <div id="speechSettings" class="speech-settings hidden">
-            <label class="toggle-row" for="speechEnabled">
-              <span class="toggle-copy">
-                <span class="toggle-title" data-i18n="speechTitle"></span>
-                <span class="toggle-hint" data-i18n="speechHint"></span>
-              </span>
-              <span class="switch">
-                <input id="speechEnabled" type="checkbox" checked>
-                <span class="switch-track" aria-hidden="true"></span>
-              </span>
-            </label>
-            <div id="speechContent" class="speech-content">
-              <p class="section-label" data-i18n="speechContent"></p>
-              <label class="check">
-                <input id="speechPrompt" type="checkbox" checked>
-                <span data-i18n="speechQuestion"></span>
-              </label>
-              <label class="check">
-                <input id="speechOptions" type="checkbox" checked>
-                <span data-i18n="speechOptions"></span>
-              </label>
-              <label class="check">
-                <input id="speechAnswer" type="checkbox" checked>
-                <span data-i18n="speechAnswer"></span>
-              </label>
-              <p class="hint" data-i18n="speechKeepHint"></p>
+            <p class="section-label" data-i18n="speechSourceLabel"></p>
+            <div id="speechSourceChips" class="chip-row" role="group" data-i18n-aria="speechSourceLabel">
+              <button type="button" class="choice-chip" data-speech-source="bing" aria-pressed="true" data-i18n="speechSourceBing"></button>
+              <button type="button" class="choice-chip" data-speech-source="deepseek" aria-pressed="false" data-i18n="speechSourceDeepSeek"></button>
             </div>
-            <p class="hint" data-i18n="speechModelHint"></p>
-            <p class="hint" data-i18n="speechBillingHint"></p>
+            <p id="speechSourceHint" class="hint"></p>
+            <div id="speechBingNotice" class="notice speech-bing-notice">
+              <strong data-i18n="speechBingNoticeTitle"></strong>
+              <p class="hint" data-i18n="speechBingNoticeData"></p>
+              <p class="hint" data-i18n="speechBingNoticeStability"></p>
+              <p class="hint" data-i18n="speechBingNoticePersonal"></p>
+            </div>
+            <div id="speechVoiceBlock">
+              <p class="section-label" data-i18n="speechVoiceLabel"></p>
+              <div id="speechVoiceChips" class="chip-row" role="group" data-i18n-aria="speechVoiceLabel"></div>
+            </div>
+            <button id="speechPreview" class="btn secondary" type="button" data-i18n="speechPreview"></button>
+            <p id="speechPreviewHint" class="hint" role="status"></p>
+            <p class="section-label" data-i18n="speechContent"></p>
+            <label class="check">
+              <input id="speechPrompt" type="checkbox" checked>
+              <span data-i18n="speechQuestion"></span>
+            </label>
+            <label class="check">
+              <input id="speechOptions" type="checkbox" checked>
+              <span data-i18n="speechOptions"></span>
+            </label>
+            <label class="check">
+              <input id="speechAnswer" type="checkbox" checked>
+              <span data-i18n="speechAnswer"></span>
+            </label>
+            <p class="hint" data-i18n="speechKeepHint"></p>
             <p id="speechSaveHint" class="hint hidden" data-i18n="speechSaveToApply"></p>
           </div>
 

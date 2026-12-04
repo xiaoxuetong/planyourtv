@@ -19,6 +19,15 @@
 
     <string name="policy_v6_off_title">Child mode is off</string>
     <string name="policy_v6_off_body">Press OK to turn on. Set local rules or bind a phone.</string>
+    <string name="policy_v6_speech_consent_title">Turn on Kids mode</string>
+    <string name="policy_v6_speech_consent_positioning">Kids mode is light guidance, not hard control. Talk it through with your child and agree on the rules together before turning it on.</string>
+    <string name="policy_v6_speech_consent_data">Local quizzes read questions aloud with Bing online speech by default; question, option, answer and explanation text is sent to Microsoft Bing servers.</string>
+    <string name="policy_v6_speech_consent_stability">Bing speech uses an unofficial interface that may fail or throttle at any time; a speech failure never blocks answering.</string>
+    <string name="policy_v6_speech_consent_personal">Do not include names, schools, phone numbers or other personal information in question content.</string>
+    <string name="policy_v6_speech_consent_hint">The quiz page reads aloud automatically. The child can press stop to pause later pages, and press read again at any time; the voice source is changed in the parent center.</string>
+    <string name="policy_v6_speech_consent_toggle">Read questions aloud automatically</string>
+    <string name="policy_v6_speech_consent_cancel">Cancel</string>
+    <string name="policy_v6_speech_consent_continue">I understand, continue</string>
 
     <string name="policy_v6_local_title">Local rules</string>
     <string name="policy_v6_local_note">After binding, TV settings become read-only; local and cloud configurations stay independent.</string>
