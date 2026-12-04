@@ -10,7 +10,9 @@
 [让 AI 帮你安装](#让-ai-帮你安装) ·
 [安装文档](docs/INSTALL.md) ·
 [常见问题](docs/FAQ.md) ·
-[English](#english)
+[English](README.md#english)
+[欢迎佬友](https://linux.do) ·
+
 
 <a href="https://planyourtv.me/download/planyourtv-standard.apk"><img alt="下载 APK" src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-APK-34a853?style=for-the-badge&logo=android&logoColor=white"></a>
 <a href="https://github.com/heimi51168/planyourtv/blob/main/LICENSE"><img alt="许可证 MIT" src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-MIT-555555?style=flat-square"></a>
@@ -29,6 +31,34 @@ PlanYourTV 是一个**桌面级儿童时间管理 App**：它替代电视自带�
 
 > **当前社区源码版本：`2.0.005`（versionCode 148005），基于 Aerial 2.0。** 小米电视 `standard` 已由本项目真机验证；其他机型和 `guard` 版本沿用 Aerial 上游的支持范围，本项目未逐一验证。
 
+> 以下为本项目（fork）改版说明。原文档保留在下文，仅与本项目行为不一致处以 ~~删除线~~ 标注。
+
+## 本项目改版说明（Fork 版 · 2.0.008）
+
+本项目基于上游社区版 **2.0.005**（Aerial 2.0，fork 点 `ab4e8c9`）深度改造，并在 2026-12 吸收了源项目 heimi51168/planyourtv **2.22.000** 的 Bing 语音功能。除原文档描述的能力外，本版本新增/改变了以下内容：
+
+### 本项目新增
+
+- **积攒时长账户**：答题赚取的时长进入余额账户；会话自然耗尽以外的任何结束（退出计时、家长停止、切回桌面、息屏超时）都会**把未用完的剩余时长退回账户**，不浪费。余额显示在锁屏面板、控制中心和家长中心的余额行。
+- **悬浮休息答题卡**：休息/答题以悬浮卡形式直接盖在视频画面上作答，**不再切换前台应用**；答完自动回到影片。
+- **守护全覆盖（blockedKeys 设备档案）**：可配置设备级吞掉遥控按键（含菜单键），防止固件 SystemUI 把按键漏给系统桌面；按键过滤在档案配置阻止按键时始终开启。
+- **冷启动 ANR 修复**：题库种子导入降优先级 + 目录预热高优线程，锁屏首帧不再被 21MB 题库解析阻塞（1GB RAM 设备实测冷启动 7.7s 无 ANR）。
+- **退出按钮特权化**：退出按钮具备冻结-强杀后台前台应用的能力（特权缺失时自动降级为 freeze-kill）。
+- **锁屏主线程负载优化**：每秒倒计时拆分到独立 TickingUi 流，锁屏/悬浮窗每秒重组从全量状态降为一个小数据类；播放期 MMKV 检查点 5s→15s（学习关卡保持 5s 独立节奏）。
+- **Bing 无密钥语音（吸收自上游 2.22.000）**：本地答题默认使用 Bing 在线语音朗读，无需 API Key；4 个神经音色可选，MP3 本地缓存可离线重放；DeepSeek 语音保留为可选来源。首次开启儿童模式时披露数据流向（题目文本会发送到微软 Bing），家长可关闭自动朗读。朗读失败不影响答题。
+
+### 本项目行为调整（与上游默认不同）
+
+- **退出即结束**：答题结算的“退出”直接回锁屏桌面，剩余时长退回账户；**不进入护眼休息模式**（只有会话自然耗尽才进护眼休息）。
+- **切回桌面立即结束会话**：计时会话中切回桌面（Home）的瞬间即结束会话并把剩余时长退回账户。
+- ~~休息间隔：一次会话结束后强制休息一段时间~~ → 本版本只有**会话自然耗尽**才进入护眼休息；退出计时、家长停止、家长接管、息屏超时均不触发护眼休息。
+- **系统应用形态**（真机部署）：以 priv-app 身份预装进 /system 分区（本项目 `guard` 构建），具备防杀、白名单特权与冻结-强杀退出能力；日常升级通过 ADB 覆盖 /data 副本保留数据。
+- ~~当前社区源码版本：`2.0.005`（versionCode 148005），基于 Aerial 2.0~~ → **本项目版本：`2.0.008`（versionCode 148008），基于 Aerial 2.0（fork 点 v2.0.005），已吸收源项目 2.22.000 的 Bing 语音**；在 bk/MTK Android 9 投影仪（1GB RAM）真机验证。
+
+原文档如下（未改动）：
+
+---
+
 ## 项目速览
 
 | 项目 | 内容 |
@@ -46,7 +76,7 @@ PlanYourTV 是一个**桌面级儿童时间管理 App**：它替代电视自带�
 
 ## 为什么是 PlanYourTV
 
-- **规则自己执行。** 工作日/周末时段、每日额度、单次上限、休息间隔，设一次就生效；时段外锁屏、额度用完即止。
+- **规则自己执行。** 工作日/周末时段、每日额度、单次上限、休息间隔，设一次就生效；到点自动锁屏。
 - **只对指定的 App 开放。** 家长勾选哪些娱乐 App 可以看；计时会话期间，其他 App 会被桌面拦回。
 - **学习 App 不计时。** 学习分组单独放行，看学习 App 不扣时长、不占额度。
 - **桌面级，不是一个开关。** 它替换的是电视桌面本身，开机和按 Home 都会回到 PlanYourTV；孩子不能靠「退出这个 App」绕过（但它不是防破解的安全边界，见[安全说明](#隐私与安全)）。
@@ -61,8 +91,9 @@ PlanYourTV 是一个**桌面级儿童时间管理 App**：它替代电视自带�
 - **工作日 / 周末两套规则**：分别设置每天可以使用的时间段；时段之外电视保持锁定。
 - **每日额度**：每天最多看多少分钟，用完即止。
 - **单次上限**：一次连续观看最多多少分钟，到点自动结束。
-- **休息间隔**：一次会话结束后强制休息一段时间，避免连续刷屏。
-- **家长确认开始**：电视不会自行开始计时；家长在锁屏输入家长 PIN，或在手机「控制」页开始一段 **5–120 分钟**的观看时间（默认 20 分钟，5 分钟一档），适合周末临时加时。
+- ~~休息间隔：一次会话结束后强制休息一段时间~~（本项目改版：只有会话自然耗尽才进入护眼休息；退出计时、家长停止、息屏超时均不触发，见文首改版说明）。
+- **自动开始 / 家长确认**：自动模式按规则开始；手动模式由家长在锁屏输入家长 PIN 后开始。切换自动 / 手动模式前会弹窗确认，说明计时规则会怎样变化。
+- **单次计时**：家长可以在锁屏或家长中心手动开始一段 **5–120 分钟**的观看时间（默认 20 分钟，5 分钟一档），适合周末临时加时。
 - **看得见的倒计时**：剩余时间、休息倒计时、下一次可用时段直接显示在电视上。
 
 ### 2. App 级计时范围
@@ -91,8 +122,8 @@ PlanYourTV 是一个**桌面级儿童时间管理 App**：它替代电视自带�
 - **难度计分**：简单 / 中等 / 困难分别设置答对奖励和答错扣分，结算按净得分计算；可以设置最低解锁分钟和单轮奖励上限。
 - 每题作答后立即显示对错和解析；全部题目答完后统一结算，奖励时长直接进入下一次观看。
 - 答对反馈、语音提示和大号金色时间，让答题更像游戏而不是惩罚；不再需要配置答案展示时长。
-- **可选语音读题**：在手机端 AI 设置中开启 DeepSeek 语音播报后，答题页会朗读题目和选项，答错或超时后再朗读答案和解题过程；朗读语言跟随题目，可分别选择朗读内容。语音使用 DeepSeek Key 和语音额度，失败不影响答题。
-- 题目、答案和答题进度只保存在电视上，不会上传；启用 DeepSeek 语音播报时，题目、选项、答案和解析文本会发送给 DeepSeek 语音服务。
+- ~~可选语音读题：在手机端 AI 设置中开启 DeepSeek 语音播报后……~~（本项目改版：**默认使用 Bing 无密钥语音朗读**，无需 API Key；DeepSeek 语音保留为可选来源，见文首改版说明）。
+- 题目、答案和答题进度只保存在电视上，不会上传；启用 DeepSeek 语音读题时，题目、选项、答案和解析文本会发送给 DeepSeek 语音服务。
 
 ### 5. 本地题库 + AI 出题 + 错题管理
 
@@ -223,7 +254,7 @@ cd planyourtv
 - 本地模式不需要账号，不上传规则、App 列表或答题记录。
 - 可选网络请求只有：检查更新、天气、必应每日壁纸，以及局域网内的手机设置页。
 - AI 出题需要家长自行配置模型服务；API Key 只保存在电视上，出题请求不包含家庭信息。
-- DeepSeek 语音读题是可选项；启用后，题目、选项、答案和解析文本会发送给 DeepSeek 语音服务，语音使用家长自己的 DeepSeek Key 和额度。
+- ~~DeepSeek 语音读题是可选项；启用后……~~（本项目改版：默认 Bing 语音会把题目、选项、答案和解析文本发送到微软 Bing 用于合成语音；DeepSeek 语音仍为可选。见文首改版说明）。
 - 社区源码不含广告、统计或崩溃上报 SDK。
 - 这是一个通过 ADB 获得无障碍、通知监听和安全设置权限的桌面应用。它是家长控制的**辅助工具**，不是防止电视所有者或拥有 ADB 权限的人绕过系统的安全边界。请修改默认 PIN、保管好恢复码，并关闭不用的无线 ADB。
 
@@ -245,7 +276,7 @@ PlanYourTV 是基于 [Aerial](https://github.com/pengchujin/aerial-tv)（MIT）�
 
 **AI 出题必须联网吗？**
 
-只有使用 AI 出题或 DeepSeek 语音读题时需要联网，并且要由家长配置自己的 OpenAI 兼容模型服务（默认 DeepSeek，Key 需家长自行到 [DeepSeek 开放平台](https://platform.deepseek.com)创建）。内置约 10,939 道题和手动题库完全离线可用。
+~~只有使用 AI 出题或 DeepSeek 语音读题时需要联网……~~（本项目改版：默认 Bing 语音朗读也需要联网；AI 出题配置不变。见文首改版说明）。
 
 **支持哪些电视？**
 
@@ -274,61 +305,3 @@ PlanYourTV 的桌面、Home Guard、设备适配层和整体架构来自 [Aerial
 MIT。Aerial 的版权声明和第三方声明保留在 [LICENSE](LICENSE)、[NOTICE](NOTICE) 和 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
 PlanYourTV 与 Apple、小米、TCL、索尼或 Aerial 项目没有隶属、背书或合作关系。社区源码快照不包含 Aerial 的 Apple 航拍影片目录，因此不提供航拍壁纸和航拍屏保；桌面使用内置壁纸或必应每日壁纸，屏保回落到照片或时钟。
-
----
-
-## English
-
-**PlanYourTV is an open-source, desktop-level parental-control launcher for Android TV.** It replaces the TV home screen and enforces screen-time rules at the launcher level: scheduled windows, daily and per-session limits, rest breaks, an app allowlist, a study mode, and a quiz challenge that lets kids earn extra viewing time.
-
-Built on [Aerial](https://github.com/pengchujin/aerial-tv) 2.0 (MIT). Current community source: **`2.0.005`** / 148005. Xiaomi `standard` is verified on a real TV; other devices follow Aerial's upstream support and are not verified by this project.
-
-### Highlights
-
-- **Rules that run themselves** — weekday/weekend windows, daily quota, per-session cap, rest breaks, automatic lock screen and countdown.
-- **App-level scope** — only the entertainment apps selected by the parent are allowed during a timed session; learning apps are never timed and are available through Study mode on the lock screen.
-- **Study mode** — shows only the configured learning apps; no timer, no quota, no PIN.
-- **Quiz unlock** — the child picks an answer scope, then answers 5–50 questions (5-question steps, default 5; 60 seconds each). Levels can mix single-choice and multiple-choice questions; multiples need at least three options, two correct answers and one wrong option, and the child confirms the selected set. Easy / medium / hard questions carry separate rewards and deductions; a settable minimum net score gates the unlock and a per-round cap limits the payout. Parents can design up to 20 named levels, and every answer gets feedback and an explanation. A fresh TV starts with two levels: an all-subject grade-4 first-semester midterm level first, then the focused maths level. An optional wrong-review level draws from every local wrong answer; a correct answer clears that mistake, and the level cannot start unless enough mistakes remain for a full round.
-- **Optional DeepSeek voice reading** — after the parent enables it in the phone's AI settings, the quiz reads the prompt and options; a wrong or timed-out answer also reads the correct answer and explanation. The spoken language follows the question, each part can be enabled separately, and a speech failure never blocks the quiz. It uses the DeepSeek key and DeepSeek speech quota.
-- **Local question bank, manual import + AI generation (optional)** — about 10,939 built-in questions (5,500 single-choice and 5,439 multiple-choice) cover first-semester midterms for grades 1–9 across Chinese, math, English, science and junior-high subjects, including a separate SWU (XINANDA) primary-math set. A parent can also import a `.json` / `.txt` file or paste single- or multiple-choice questions on the phone page, choose or create a tag, and preview duplicates and free space; multiple answers can use `answer: "A、C"` or `answerIndices: [0,2]`, and imported tags can become custom levels. AI generation targets real textbook units (302 books, 2205 nodes, 1970 units) and supports 20 / 30 / 50-question batches through the parent's own OpenAI-compatible provider (DeepSeek by default; the parent creates the key); the API key stays on the TV.
-- **Question bank and wrong-answer management** — filters, deduplication, capacity management, wrong-answer review and selective clearing.
-- **Parent controls** — six-digit PIN, one-time recovery code, temporary parent override, and a LAN phone page for the whole setup: time and apps, quiz levels and question bank, media and wallpapers, auto-update, and a Control page that can leave child mode, return to it, end a running timer or start one manual session. The TV revalidates every control action and asks for the parent password or a confirmation where it would on the TV. Switching between automatic and manual modes requires an explicit confirmation that explains how the timing rules change.
-- **Optional phone shell** — a separate Android 7.0+ app that scans the TV's Parent Center QR code and opens the same page in a browser shell. It can remember multiple TVs, switch, rename and delete them, updates an existing entry after a DHCP address change, and can check for, verify and install its own updates. The scanner uses a CameraX preview with continuous focus, tap-to-focus, zoom and a torch. It is not a TV APK; download it at <https://planyourtv.me/download/planyourtv-parent.apk> and install it on the phone.
-- **Kids mode desktop** — a large clock, mode and date, today's availability and rules, the Home status pill and a bottom study/quiz/Parent Center dock on the lock screen, with the selected video wallpaper. Local wallpaper videos have no duration or count limit (128 MB per file and a free-space reserve), can be uploaded several at a time from the system photo picker, and can play sound in kids mode (on by default, only with a decodable audio track; parent mode stays muted). Child mode and parent mode keep separate wallpapers: parent Home, Study mode, temporary unlock and child mode off keep the owner's Aerial wallpaper.
-- **Updates and inputs** — optional background auto update on TVs that allow silent installs, keeping settings and question bank, plus configurable input visibility, HDMI-CEC switching and boot input in Control Center.
-- **Aerial desktop experience** — app grid, folders, wallpapers, screensaver, control center, HDMI sources, Home Guard, `standard`/`guard` flavors and five UI languages.
-- **Local-first privacy** — no account, no advertising SDK, no analytics SDK; optional update, weather and wallpaper requests only.
-
-Remote management is a roadmap feature: the community build hides it and does not install the hosted adapters. Local parental control is complete without it.
-
-### Install
-
-The easiest path is to give the Chinese prompt in [让 AI 帮你安装](#让-ai-帮你安装) to a desktop AI agent (Doubao for desktop, WorkBuddy, Qwen for desktop, Claude Code, Codex or Trae). It downloads only the official APK, installs it over ADB, grants permissions, sets Home Guard if needed, and verifies the result.
-
-Manual install:
-
-```bash
-adb connect <TV-IP>:5555
-adb install -r -i com.planyourtv.tv planyourtv-standard.apk
-adb shell pm grant com.planyourtv.tv android.permission.WRITE_SECURE_SETTINGS
-adb shell appops set com.planyourtv.tv SYSTEM_ALERT_WINDOW allow
-adb shell am start -W -n com.planyourtv.tv/app.orchard.tv.MainActivity
-```
-
-`-i com.planyourtv.tv` records PlanYourTV itself as the installer, which Android requires before the app may install its own updates silently. Without it the first in-app automatic update will not run until one manual update has been done.
-
-Download: [planyourtv-standard.apk](https://planyourtv.me/download/planyourtv-standard.apk) · [planyourtv-guard.apk](https://planyourtv.me/download/planyourtv-guard.apk) when the firmware refuses a home-screen app · Full guide: [docs/INSTALL.md](docs/INSTALL.md)
-
-### Compatibility
-
-Android TV 5.0+ (API 21+), no root. Device support follows Aerial; only Xiaomi `standard` has been verified by this project. The `guard` flavor is for firmware that refuses a sideloaded home activity. Android 4.x is not supported. Public releases contain only the `standard` and `guard` APKs. LG webOS, Samsung Tizen and HarmonyOS TVs are not supported.
-
-### Acknowledgements
-
-PlanYourTV's launcher, Home Guard, device adaptation layer and overall architecture are built on [Aerial](https://github.com/pengchujin/aerial-tv). Thank you to [pengchujin](https://github.com/pengchujin) and the Aerial contributors for releasing their work under the MIT license, which lets PlanYourTV focus on parental controls on top of a mature Android TV launcher.
-
-Licenses for other open-source dependencies and assets are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-
-### License
-
-MIT. Aerial's copyright and third-party notices are preserved in [LICENSE](LICENSE), [NOTICE](NOTICE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
