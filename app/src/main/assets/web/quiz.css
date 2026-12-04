@@ -2681,3 +2681,8 @@ body.subpage-open main { padding-top: max(10px, env(safe-area-inset-top)); }
   .source-badge { text-align: left; }
   .import-summary > div { padding: 7px 9px; }
 }
+/* Speech source block: Bing notice and preview reuse the shared card styles. */
+.speech-bing-notice { margin: 10px 0 14px; }
+.speech-bing-notice strong { display: block; margin-bottom: 4px; font-weight: 600; }
+.speech-bing-notice .hint { margin: 0 0 6px; font-size: 12px; line-height: 1.55; }
+.speech-bing-notice .hint:last-child { margin-bottom: 0; }

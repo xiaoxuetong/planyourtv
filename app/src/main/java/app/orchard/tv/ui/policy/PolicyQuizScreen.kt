@@ -99,6 +99,7 @@ import app.orchard.tv.policy.PolicyModeCoordinator
 import app.orchard.tv.policy.QuizAudioGate
 import app.orchard.tv.policy.media.PolicyVideoLibrary
 import app.orchard.tv.quiz.QuizRecovery
+import app.orchard.tv.quiz.QuizSessionStore
 import app.orchard.tv.quiz.QuizResultTone
 import app.orchard.tv.quiz.QuizRuntime
 import app.orchard.tv.quiz.QuizSpeechPlayer
@@ -1853,6 +1854,20 @@ private fun QuizQuestionPage(
     // set. Single-choice never populates this state and still commits on tap.
     var selectedIndices by remember(item.questionId) { mutableStateOf(emptySet<Int>()) }
     val promptFocus = remember(item.questionId) { FocusRequester() }
+    val speaking by QuizSpeechPlayer.speaking.collectAsState()
+    val readFocus = remember(item.questionId) { FocusRequester() }
+
+    fun toggleSpeech() {
+        if (speaking) {
+            QuizSpeechPlayer.stop()
+            // The icon is a remembered switch: stop saves "no automatic reading"
+            // so later pages stay silent. Read restores it and replays this page.
+            QuizSessionStore.setSpeechAutoRead(false)
+        } else {
+            QuizSessionStore.setSpeechAutoRead(true)
+            QuizSpeechPlayer.speakQuestion(context, item, manual = true)
+        }
+    }
     // One requester per option so Up/Left and Down/Right can walk the whole
     // answer list, then hand over to the prompt or the exit button at its ends.
     val optionFocuses = remember(item.questionId, item.options.size) {
@@ -1967,7 +1982,27 @@ private fun QuizQuestionPage(
             }
         }
         Spacer(Modifier.height(8.dp))
-        QuizFormatBanner(multiple = item.isMultipleChoice)
+        QuizFormatBanner(multiple = item.isMultipleChoice) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicText(
+                    text = if (speaking) {
+                        stringResource(R.string.policy_quiz_speaking_hint)
+                    } else {
+                        stringResource(R.string.policy_quiz_question_scroll_hint)
+                    },
+                    style = Type.Caption.copy(color = Palette.SecondaryLabel),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                QuizSpeechButton(
+                    speaking = speaking,
+                    enabled = !submitting,
+                    focusRequester = readFocus,
+                    nextFocus = null,
+                    onClick = ::toggleSpeech,
+                )
+            }
+        }
         Spacer(Modifier.height(8.dp))
         QuizQuestionBodyRouter(
             item = item,
@@ -2062,7 +2097,7 @@ private fun QuizQuestionPage(
  * from a multi-select set that waits for the confirm button.
  */
 @Composable
-private fun QuizFormatBanner(multiple: Boolean) {
+private fun QuizFormatBanner(multiple: Boolean, readControl: (@Composable () -> Unit)? = null) {
     val accent = if (multiple) Palette.Orange else Palette.Green
     Row(
         modifier = Modifier
@@ -2106,6 +2141,100 @@ private fun QuizFormatBanner(multiple: Boolean) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        readControl?.invoke()
+    }
+}
+@Composable
+private fun QuizSpeechHint(text: String, modifier: Modifier = Modifier) {
+    BasicText(
+        text,
+        style = Type.Caption.copy(color = Palette.SecondaryLabel),
+        modifier = modifier,
+    )
+}
+
+
+/**
+ * The read-aloud control beside the format banner: a speaker icon that becomes
+ * a stop square while reading. A tap stops the automatic reading for later
+ * pages, or restarts it and replays this one — the remembered choice rides in
+ * the shared speech settings, so it survives page changes and restarts.
+ */
+@Composable
+private fun QuizSpeechButton(
+    speaking: Boolean,
+    enabled: Boolean,
+    focusRequester: FocusRequester,
+    nextFocus: FocusRequester?,
+    onClick: () -> Unit,
+) {
+    Pressable(
+        onClick = onClick,
+        enabled = enabled,
+        focusRequester = focusRequester,
+        onKey = linearDpadFocus(next = nextFocus),
+        modifier = Modifier.size(40.dp),
+    ) { state ->
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    when {
+                        !enabled -> Palette.Fill.copy(alpha = 0.55f)
+                        state.focused -> Palette.Focus
+                        else -> Palette.Fill
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            val iconColor = when {
+                !enabled -> Palette.SecondaryLabel
+                state.focused -> Palette.OnFocus
+                else -> Palette.Label
+            }
+            Canvas(Modifier.size(20.dp)) {
+                val w = size.width
+                val h = size.height
+                if (speaking) {
+                    drawRoundRect(
+                        color = iconColor,
+                        topLeft = Offset(w * 0.18f, h * 0.18f),
+                        size = Size(w * 0.64f, h * 0.64f),
+                        cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
+                    )
+                } else {
+                    val body = Path().apply {
+                        moveTo(w * 0.11f, h * 0.39f)
+                        lineTo(w * 0.34f, h * 0.39f)
+                        lineTo(w * 0.54f, h * 0.23f)
+                        lineTo(w * 0.54f, h * 0.77f)
+                        lineTo(w * 0.34f, h * 0.61f)
+                        lineTo(w * 0.11f, h * 0.61f)
+                        close()
+                    }
+                    drawPath(body, color = iconColor)
+                    drawArc(
+                        color = iconColor,
+                        startAngle = -55f,
+                        sweepAngle = 110f,
+                        useCenter = false,
+                        topLeft = Offset(w * 0.55f, h * 0.32f),
+                        size = Size(w * 0.22f, h * 0.36f),
+                        style = Stroke(width = w * 0.075f, cap = StrokeCap.Round),
+                    )
+                    drawArc(
+                        color = iconColor,
+                        startAngle = -55f,
+                        sweepAngle = 110f,
+                        useCenter = false,
+                        topLeft = Offset(w * 0.63f, h * 0.24f),
+                        size = Size(w * 0.31f, h * 0.52f),
+                        style = Stroke(width = w * 0.075f, cap = StrokeCap.Round),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -3371,6 +3500,20 @@ private fun QuizOverlayQuestion(
         mutableLongStateOf(QuizChallenge.remainingSeconds())
     }
     val promptFocus = remember(item.questionId) { FocusRequester() }
+    val speaking by QuizSpeechPlayer.speaking.collectAsState()
+    val readFocus = remember(item.questionId) { FocusRequester() }
+
+    fun toggleSpeech() {
+        if (speaking) {
+            QuizSpeechPlayer.stop()
+            // The icon is a remembered switch: stop saves "no automatic reading"
+            // so later pages stay silent. Read restores it and replays this page.
+            QuizSessionStore.setSpeechAutoRead(false)
+        } else {
+            QuizSessionStore.setSpeechAutoRead(true)
+            QuizSpeechPlayer.speakQuestion(context, item, manual = true)
+        }
+    }
     val optionFocuses = remember(item.questionId, item.options.size) {
         List(item.options.size) { FocusRequester() }
     }
@@ -3435,6 +3578,9 @@ private fun QuizOverlayQuestion(
             optionFocuses = optionFocuses,
             confirmFocus = confirmFocus,
             exitFocus = exitFocus,
+            speaking = speaking,
+            readFocus = readFocus,
+            onToggleSpeech = ::toggleSpeech,
             onOptionClick = { index ->
                 if (item.isMultipleChoice) {
                     selectedIndices = if (index in selectedIndices) {
@@ -3478,6 +3624,9 @@ private fun QuizOverlayQuestionBody(
     optionFocuses: List<FocusRequester>,
     confirmFocus: FocusRequester,
     exitFocus: FocusRequester,
+    speaking: Boolean,
+    readFocus: FocusRequester,
+    onToggleSpeech: () -> Unit,
     onOptionClick: (Int) -> Unit,
     onConfirmMultiple: () -> Unit,
     onAskExit: () -> Unit,
@@ -3532,7 +3681,27 @@ private fun QuizOverlayQuestionBody(
             }
         }
         Spacer(Modifier.height(8.dp))
-        QuizFormatBanner(multiple = item.isMultipleChoice)
+        QuizFormatBanner(multiple = item.isMultipleChoice) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicText(
+                    text = if (speaking) {
+                        stringResource(R.string.policy_quiz_speaking_hint)
+                    } else {
+                        stringResource(R.string.policy_quiz_question_scroll_hint)
+                    },
+                    style = Type.Caption.copy(color = Palette.SecondaryLabel),
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                QuizSpeechButton(
+                    speaking = speaking,
+                    enabled = !submitting,
+                    focusRequester = readFocus,
+                    nextFocus = null,
+                    onClick = onToggleSpeech,
+                )
+            }
+        }
         Spacer(Modifier.height(8.dp))
         QuizQuestionBodyRouter(
             item = item,

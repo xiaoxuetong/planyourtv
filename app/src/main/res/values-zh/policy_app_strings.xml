@@ -94,6 +94,9 @@
     <string name="policy_quiz_time_left">剩余 %1$d 秒</string>
     <string name="policy_quiz_points_hint">答对可获得 %1$d 分钟</string>
     <string name="policy_quiz_question_scroll_hint">按上下键滚动，查看完整题目和选项</string>
+    <string name="policy_quiz_read_aloud">朗读</string>
+    <string name="policy_quiz_stop_reading">停止朗读</string>
+    <string name="policy_quiz_speaking_hint">正在朗读，按停止按钮可静音</string>
     <string name="policy_quiz_single_hint">单选题：选一个答案就会提交</string>
     <string name="policy_quiz_multiple_hint">多选题：选好全部答案后，按“确认答案”提交</string>
     <string name="policy_quiz_confirm_answer">确认答案</string>

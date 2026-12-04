@@ -18,6 +18,15 @@
 
     <string name="policy_v6_off_title">儿童模式已关闭</string>
     <string name="policy_v6_off_body">按 OK 开启儿童模式。开启后可设置本地规则，或绑定手机远程管理。</string>
+    <string name="policy_v6_speech_consent_title">开启儿童模式</string>
+    <string name="policy_v6_speech_consent_positioning">儿童模式不是强管控，而是陪孩子练习时间管理。建议先和孩子沟通，一起约定使用规则，再开启。</string>
+    <string name="policy_v6_speech_consent_data">本地答题默认使用 Bing 在线语音朗读，题目、选项、答案和解题过程会发送到微软 Bing 服务器。</string>
+    <string name="policy_v6_speech_consent_stability">Bing 语音使用非官方接口，可能随时失效或限流；朗读失败不影响答题。</string>
+    <string name="policy_v6_speech_consent_personal">请勿在题目内容中包含姓名、学校、电话等个人信息。</string>
+    <string name="policy_v6_speech_consent_hint">答题页默认自动朗读。孩子可按停止按钮暂停后续自动朗读，之后随时点朗读按钮再听一遍；语音来源可在家长中心更换。</string>
+    <string name="policy_v6_speech_consent_toggle">默认自动朗读题目</string>
+    <string name="policy_v6_speech_consent_cancel">取消</string>
+    <string name="policy_v6_speech_consent_continue">我已了解，继续</string>
 
     <string name="policy_v6_local_title">本地规则</string>
     <string name="policy_v6_local_note">绑定手机后，电视端设置变为只读；本地与云端配置相互独立。</string>

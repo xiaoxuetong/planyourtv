@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +39,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -800,6 +802,151 @@ internal fun PolicySyncPinDialog(
     }
 }
 
+/**
+ * The one-time Bing speech disclosure, shown on the first child-mode enable. It explains the
+ * default data flow (question text to Bing), the unofficial interface, and the personal-info
+ * rule, then lets the parent continue with or without automatic reading. The notice is
+ * recorded either way, so a later enable does not repeat it.
+ */
+@Composable
+internal fun PolicySpeechConsentDialog(
+    keyRouter: PolicyDialogKeyRouter,
+    onContinue: (useBing: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var useBing by remember { mutableStateOf(true) }
+    var selected by remember { mutableStateOf(2) } // 0 toggle, 1 cancel, 2 continue
+
+    fun activate() {
+        Sounds.select()
+        when (selected) {
+            0 -> useBing = !useBing
+            1 -> onDismiss()
+            else -> onContinue(useBing)
+        }
+    }
+
+    fun moveTo(next: Int) {
+        if (next == selected) return
+        selected = next
+        Sounds.focusMoved()
+    }
+
+    fun handleKey(e: NativeKeyEvent): Boolean {
+        if (handleBackKey(e, true, onDismiss)) return true
+        if (e.action != NativeKeyEvent.ACTION_DOWN) return e.isDialogKey()
+        return when (e.keyCode) {
+            NativeKeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (selected == 2) moveTo(1)
+                true
+            }
+            NativeKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (selected == 1) moveTo(2)
+                true
+            }
+            NativeKeyEvent.KEYCODE_DPAD_UP -> {
+                if (selected != 0) moveTo(0)
+                true
+            }
+            NativeKeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (selected == 0) moveTo(2)
+                true
+            }
+            in CONFIRM_KEYS -> {
+                if (e.repeatCount == 0) activate()
+                true
+            }
+            else -> false
+        }
+    }
+
+    PolicyDialogRoot(
+        maxWidth = 760.dp,
+        keyRouter = keyRouter,
+        onDismiss = onDismiss,
+        dismissible = { true },
+        onKey = ::handleKey,
+    ) {
+        BasicText(
+            stringResource(R.string.policy_v6_speech_consent_title),
+            style = Type.Title,
+        )
+        Spacer(Modifier.height(10.dp))
+        BasicText(
+            stringResource(R.string.policy_v6_speech_consent_positioning),
+            style = Type.Body.copy(fontSize = 13.sp, lineHeight = 18.sp, color = Palette.Orange),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(12.dp))
+        SpeechConsentPoint(stringResource(R.string.policy_v6_speech_consent_data))
+        Spacer(Modifier.height(6.dp))
+        SpeechConsentPoint(stringResource(R.string.policy_v6_speech_consent_stability))
+        Spacer(Modifier.height(6.dp))
+        SpeechConsentPoint(stringResource(R.string.policy_v6_speech_consent_personal))
+        Spacer(Modifier.height(8.dp))
+        BasicText(
+            stringResource(R.string.policy_v6_speech_consent_hint),
+            style = Type.Caption.copy(fontSize = 11.sp, lineHeight = 15.sp, color = Palette.SecondaryLabel),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (selected == 0) Palette.FillStrong else Color.Transparent)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (useBing) Palette.Focus else Palette.Fill),
+            )
+            Spacer(Modifier.width(10.dp))
+            BasicText(
+                stringResource(R.string.policy_v6_speech_consent_toggle),
+                style = Type.Body.copy(fontSize = 14.sp),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DialogTile(
+                label = stringResource(R.string.policy_v6_speech_consent_cancel),
+                focused = selected == 1,
+                width = 160.dp,
+                onClick = onDismiss,
+            )
+            DialogTile(
+                label = stringResource(R.string.policy_v6_speech_consent_continue),
+                focused = selected == 2,
+                width = 280.dp,
+                primary = true,
+                onClick = ::activate,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeechConsentPoint(text: String) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        BasicText(
+            "·",
+            style = Type.Body.copy(color = Palette.SecondaryLabel),
+            modifier = Modifier.padding(end = 6.dp),
+        )
+        BasicText(
+            text,
+            style = Type.Body.copy(fontSize = 14.sp, lineHeight = 20.sp),
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
 /**
  * One-time privacy/authorization notice shown before the TV uploads local rules and the parent
  * password for remote management. It is deliberately shown before the QR code so scanning does

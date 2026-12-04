@@ -46,6 +46,7 @@ import app.orchard.tv.policy.LocalPolicyRuntime
 import app.orchard.tv.policy.PolicyInstalledApp
 import app.orchard.tv.policy.PolicyInstalledApps
 import app.orchard.tv.policy.PolicyModeCoordinator
+import app.orchard.tv.quiz.QuizSessionStore
 import app.orchard.tv.policy.PolicyProduct
 import app.orchard.tv.policy.SourceEntrySettings
 import app.orchard.tv.quiz.QuizSettings
@@ -107,6 +108,9 @@ private class VerifyRequest(
     val onVerified: (String) -> Unit,
 )
 
+/** Where the speech-consent dialog continues after the parent confirms. */
+private enum class SpeechConsentNext { INITIAL_PIN, ENABLE_LOCAL }
+
 /**
  * V6 parent center.
  *
@@ -167,6 +171,8 @@ fun PolicyParentCenter(onClose: () -> Unit) {
         mutableStateOf(PolicyConsentStore.cloudUploadAccepted())
     }
     var showCloudConsent by remember { mutableStateOf(false) }
+    var showSpeechConsent by remember { mutableStateOf(false) }
+    var speechConsentNext by remember { mutableStateOf(SpeechConsentNext.INITIAL_PIN) }
     // The consent is shown before the QR for a new binding, but a TV bound before this build
     // can still have a pending upload. In that case the same notice gates the retry instead.
     var consentForHandoff by remember { mutableStateOf(false) }
@@ -485,7 +491,20 @@ fun PolicyParentCenter(onClose: () -> Unit) {
                 runCatching { PolicyModeCoordinator.needsLocalPinSetup() }.getOrDefault(true)
             }
             switching = false
-            if (needsPin) showInitialPin = true else switchTo(PolicyMode.LOCAL, "")
+            val consentNeeded = QuizSessionStore.speechConsentNeeded()
+            if (needsPin) {
+                if (consentNeeded) {
+                    speechConsentNext = SpeechConsentNext.INITIAL_PIN
+                    showSpeechConsent = true
+                } else {
+                    showInitialPin = true
+                }
+            } else if (consentNeeded) {
+                speechConsentNext = SpeechConsentNext.ENABLE_LOCAL
+                showSpeechConsent = true
+            } else {
+                switchTo(PolicyMode.LOCAL, "")
+            }
         }
     }
 
@@ -894,7 +913,7 @@ fun PolicyParentCenter(onClose: () -> Unit) {
     // opens a prompt sets the flag, and the next press can arrive before the recomposition that
     // composes it. A live read routes that press to the router, which buffers it for the prompt.
     fun anyDialogVisible(): Boolean =
-        showInitialPin || showCloudConsent || verifyRequest != null
+        showInitialPin || showCloudConsent || showSpeechConsent || verifyRequest != null
     val dialogOpen = anyDialogVisible()
 
     // Drop leftovers (and a stale handler) once every prompt is gone.
@@ -1581,6 +1600,29 @@ fun PolicyParentCenter(onClose: () -> Unit) {
                         // Do not leave the remote row focused: the pane effect would open the
                         // bind/QR pane even though the parent just declined the upload.
                         focusNow(ParentFocusTarget.Switch)
+                    }
+                },
+            )
+        }
+        if (showSpeechConsent) {
+            PolicySpeechConsentDialog(
+                keyRouter = dialogKeyRouter,
+                onDismiss = {
+                    showSpeechConsent = false
+                    focusNow(ParentFocusTarget.Switch)
+                },
+                onContinue = { useBing ->
+                    // The notice is confirmed even when the parent turns reading
+                    // off, so a later enable does not repeat it.
+                    val current = QuizSessionStore.loadSpeechSettings()
+                    QuizSessionStore.saveSpeechSettings(
+                        current.copy(initialized = true, enabled = useBing),
+                    )
+                    QuizSessionStore.acceptSpeechNotice()
+                    showSpeechConsent = false
+                    when (speechConsentNext) {
+                        SpeechConsentNext.INITIAL_PIN -> showInitialPin = true
+                        SpeechConsentNext.ENABLE_LOCAL -> switchTo(PolicyMode.LOCAL, "")
                     }
                 },
             )

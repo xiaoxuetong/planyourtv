@@ -94,6 +94,9 @@
     <string name="policy_quiz_time_left">%1$d s left</string>
     <string name="policy_quiz_points_hint">Earns %1$d min</string>
     <string name="policy_quiz_question_scroll_hint">Use Up/Down to read the whole question and scroll the choices</string>
+    <string name="policy_quiz_read_aloud">Read aloud</string>
+    <string name="policy_quiz_stop_reading">Stop reading</string>
+    <string name="policy_quiz_speaking_hint">Reading aloud; press the stop button to silence</string>
     <string name="policy_quiz_single_hint">Single choice: choose one answer to submit</string>
     <string name="policy_quiz_multiple_hint">Multiple choice: select every correct answer, then press Confirm</string>
     <string name="policy_quiz_confirm_answer">Confirm answer</string>

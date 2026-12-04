@@ -158,6 +158,10 @@ object QuizWebAdmin {
                 session.method == Method.POST && path == "/api/quiz/admin/consent" -> setConsent(session)
                 session.method == Method.POST && path == "/api/quiz/admin/provider" -> saveProvider(session)
                 session.method == Method.POST && path == "/api/quiz/admin/provider/test" -> testProvider(session)
+                session.method == Method.GET && path == "/api/quiz/admin/speech" -> readSpeech(session)
+                session.method == Method.POST && path == "/api/quiz/admin/speech" -> saveSpeech(session)
+                session.method == Method.POST && path == "/api/quiz/admin/speech/preview" ->
+                    previewSpeech(context, session)
                 session.method == Method.GET && path == "/api/quiz/admin/generate/prefs" -> readGenerationPrefs(session)
                 session.method == Method.POST && path == "/api/quiz/admin/generate/prefs" -> saveGenerationPrefs(session)
                 session.method == Method.POST && path == "/api/quiz/admin/generate" -> startGeneration(session)
@@ -2261,6 +2265,12 @@ object QuizWebAdmin {
             parseSpeechSettings(raw, QuizSessionStore.loadSpeechSettings())
                 ?: return error(Response.Status.BAD_REQUEST, "INVALID_SPEECH_SETTINGS")
         }
+        if (speech != null &&
+            speech.source == QuizSpeechSource.DEEPSEEK &&
+            !QuizSpeechPlayer.deepSeekTtsAvailable()
+        ) {
+            return error(Response.Status.CONFLICT, "DEEPSEEK_TTS_UNAVAILABLE")
+        }
         if (speech != null && speech.enabled && !speech.hasContent) {
             return error(Response.Status.BAD_REQUEST, "SPEECH_CONTENT_REQUIRED")
         }
@@ -2531,8 +2541,9 @@ object QuizWebAdmin {
     }
 
     /**
-     * Strict boolean parsing for the speech settings. A malformed field must not
-     * silently become a default-on value that starts uploading quiz text.
+     * Strict parsing for the speech settings. A malformed field must not
+     * silently become a default-on value that starts uploading quiz text; an
+     * unknown source or voice fails the whole save.
      */
     private fun parseSpeechSettings(raw: JSONObject, current: QuizSpeechSettings): QuizSpeechSettings? {
         fun value(key: String, fallback: Boolean): Boolean? = when {
@@ -2540,6 +2551,13 @@ object QuizWebAdmin {
             raw.opt(key) is Boolean -> raw.getBoolean(key)
             else -> null
         }
+        val source = QuizSpeechSource.fromWire(raw.optString("source", "")) ?: return null
+        val voiceRaw = when {
+            !raw.has("voice") || raw.isNull("voice") -> current.voice
+            raw.opt("voice") is String -> raw.optString("voice", "")
+            else -> return null
+        }
+        val voice = QuizSpeechVoices.voice(voiceRaw)?.id ?: return null
         val enabled = value("enabled", current.enabled) ?: return null
         val prompt = value("readPrompt", current.readPrompt) ?: return null
         val options = value("readOptions", current.readOptions) ?: return null
@@ -2547,10 +2565,84 @@ object QuizWebAdmin {
         return QuizSpeechSettings(
             initialized = true,
             enabled = enabled,
+            source = source,
+            voice = voice,
             readPrompt = prompt,
             readOptions = options,
             readAnswer = answer,
         )
+    }
+
+    private fun readSpeech(session: IHTTPSession): Response {
+        adminError(session)?.let { return it }
+        return json(Response.Status.OK, speechJson())
+    }
+
+    /**
+     * Saves the speech source and content choices. The TV read icon owns the
+     * automatic-reading switch, so this endpoint never changes it.
+     */
+    private fun saveSpeech(session: IHTTPSession): Response {
+        adminError(session)?.let { return it }
+        val body = jsonBody(session) ?: return error(Response.Status.BAD_REQUEST, "INVALID_JSON")
+        val current = QuizSessionStore.loadSpeechSettings()
+        val speech = parseSpeechSettings(body, current)
+            ?: return error(Response.Status.BAD_REQUEST, "INVALID_SPEECH_SETTINGS")
+        // The TV read icon can still replay a page after automatic reading is
+        // paused, so the selected content and voice source must be usable either way.
+        if (!speech.hasContent) {
+            return error(Response.Status.BAD_REQUEST, "SPEECH_CONTENT_REQUIRED")
+        }
+        if (speech.source == QuizSpeechSource.DEEPSEEK &&
+            !QuizSpeechPlayer.deepSeekTtsAvailable()
+        ) {
+            return error(Response.Status.CONFLICT, "DEEPSEEK_TTS_UNAVAILABLE")
+        }
+        if (!QuizSessionStore.saveSpeechSettings(speech)) {
+            return error(Response.Status.INTERNAL_ERROR, "STORAGE_ERROR")
+        }
+        if (speech.source == QuizSpeechSource.BING) {
+            QuizSessionStore.acceptSpeechNotice()
+        }
+        return json(Response.Status.OK, speechJson())
+    }
+
+    /**
+     * Plays one fixed sample on the TV with the unsaved selection. The page
+     * cannot supply text. As with saved settings, no separate speech consent
+     * is required; the child-mode notice covers the default Bing data flow.
+     */
+    private fun previewSpeech(context: Context, session: IHTTPSession): Response {
+        adminError(session)?.let { return it }
+        val body = jsonBody(session) ?: return error(Response.Status.BAD_REQUEST, "INVALID_JSON")
+        val source = QuizSpeechSource.fromWire(body.optString("source", ""))
+            ?: return error(Response.Status.BAD_REQUEST, "INVALID_SPEECH_SETTINGS")
+        val voice = QuizSpeechVoices.voice(body.optString("voice", ""))?.id
+            ?: return error(Response.Status.BAD_REQUEST, "INVALID_SPEECH_SETTINGS")
+        if (source == QuizSpeechSource.DEEPSEEK &&
+            !QuizSpeechPlayer.deepSeekTtsAvailable()
+        ) {
+            return error(Response.Status.CONFLICT, "DEEPSEEK_TTS_UNAVAILABLE")
+        }
+        QuizSpeechPlayer.preview(context, source, voice)
+        return json(Response.Status.OK, JSONObject().put("ok", true).put("started", true))
+    }
+
+    private fun speechJson(): JSONObject {
+        val settings = QuizSessionStore.loadSpeechSettings()
+        return JSONObject()
+            .put("ok", true)
+            .put("settings", settings.toJson())
+            .put("deepSeekAvailable", QuizSpeechPlayer.deepSeekTtsAvailable())
+            .put("defaultVoice", QuizSpeechVoices.DEFAULT)
+            .put(
+                "voices",
+                org.json.JSONArray().apply {
+                    QuizSpeechVoices.ALL.forEach { voice ->
+                        put(JSONObject().put("id", voice.id).put("gender", voice.gender))
+                    }
+                },
+            )
     }
 
     private fun providerJson(): JSONObject {

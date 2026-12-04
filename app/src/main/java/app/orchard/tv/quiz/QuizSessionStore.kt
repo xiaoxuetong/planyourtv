@@ -47,6 +47,11 @@ object QuizSessionStore {
     private const val KEY_SYNC_STATE = "quiz.syncState"
     private const val KEY_GENERATION_PREFS = "quiz.generationPrefs"
     private const val KEY_SPEECH_SETTINGS = "quiz.speechSettings"
+    // Version of the one-time child-mode notice that discloses the default Bing
+    // speech data flow. A new version asks again; an absent record never blocks
+    // playback by itself, because the notice is shown before child mode turns on.
+    private const val KEY_SPEECH_NOTICE_VERSION = "quiz.speechNoticeVersion"
+    private const val SPEECH_NOTICE_VERSION = 1
     private const val KEY_ANSWER_SCOPE = "quiz.answerScope"
     // The ordered list the parent designs on the phone. The legacy single
     // scope above stays mirrored for cloud reporting and older readers.
@@ -335,6 +340,46 @@ object QuizSessionStore {
 
     fun saveSpeechSettings(settings: QuizSpeechSettings): Boolean = synchronized(lock) {
         TvStore.putStringDurable(KEY_SPEECH_SETTINGS, settings.toJson().toString())
+    }
+
+    /**
+     * Turns automatic reading on or off without disturbing the source, voice or
+     * content choices. The quiz icon saves the last tap: stop remembers silence
+     * for later pages, while read restores automatic reading and replays the
+     * current page. The value rides in the same TvStore record (MMKV on most
+     * TVs) as the other speech choices, so it survives page changes and
+     * restarts.
+     */
+    fun setSpeechAutoRead(enabled: Boolean): Boolean = synchronized(lock) {
+        val current = loadSpeechSettings()
+        if (current.enabled == enabled) {
+            true
+        } else {
+            saveSpeechSettings(current.copy(enabled = enabled))
+        }
+    }
+
+    /** True after the parent confirmed the one-time Bing speech notice on this TV or web page. */
+    fun speechNoticeAccepted(): Boolean =
+        TvStore.getInt(KEY_SPEECH_NOTICE_VERSION, 0) >= SPEECH_NOTICE_VERSION
+
+    /**
+     * True while local speech would use the default Bing path and the notice was never
+     * confirmed. [QuizSpeechSettings.enabled] is deliberately ignored: after the child
+     * stops automatic reading, the icon can still read the page on request, which sends
+     * the same text to Bing.
+     */
+    fun speechConsentNeeded(): Boolean {
+        val settings = loadSpeechSettings()
+        return !speechNoticeAccepted() &&
+            settings.source == QuizSpeechSource.BING &&
+            settings.initialized &&
+            settings.hasContent
+    }
+
+    fun acceptSpeechNotice() {
+        TvStore.putInt(KEY_SPEECH_NOTICE_VERSION, SPEECH_NOTICE_VERSION)
+        TvStore.sync()
     }
 
     /**
