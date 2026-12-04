@@ -10,8 +10,8 @@
 [让 AI 帮你安装](#让-ai-帮你安装) ·
 [安装文档](docs/INSTALL.md) ·
 [常见问题](docs/FAQ.md) ·
-[English](README.md#english)
-[欢迎佬友](https://linux.do) ·
+[English](README.md#english) · 
+[欢迎佬友](https://linux.do) 
 
 
 <a href="https://planyourtv.me/download/planyourtv-standard.apk"><img alt="下载 APK" src="https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-APK-34a853?style=for-the-badge&logo=android&logoColor=white"></a>
